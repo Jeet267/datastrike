@@ -1,6 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.326
-▝▜██████▀  Opus 5.5 · Claude Pro
- ▝▝   ▝▝   ~/Desktop/datastrike
 
 
 ❯ Read @CLAUDE.md, @ARCHITECTURE.md and @BRIEF.md. Another Claude session is    
