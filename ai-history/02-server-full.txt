@@ -1,6 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.326
-▝▜██████▀  Opus 5.5 · Claude Pro
- ▝▝   ▝▝   ~/Desktop/datastrike/client/src
 
 
 ❯ Read CLAUDE.md first. Below is my assessment brief.                           
