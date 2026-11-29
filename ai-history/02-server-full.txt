@@ -1,0 +1,3206 @@
+ ▐▛███▛█   Claude Code v2.1.326
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/Desktop/datastrike/client/src
+
+
+❯ Read CLAUDE.md first. Below is my assessment brief.                           
+  Before writing ANY code:                                                      
+  1. Create ARCHITECTURE.md answering all 10 questions from section 6, with a   
+  Mermaid diagram of request flow (browser -> Express -> authz -> Mongo/disk -> 
+  back).                                                                        
+  2. Propose the MongoDB data model (collections, fields, indexes) and explain  
+  how "documents a user can see" is queried fast.                               
+  3. List assumptions where the brief is silent.                                
+     Do not create any code files yet. I will review and correct the plan       
+  first.                                                                        
+                                                                                
+  <BRIEF START>                                                                 
+  (yahan pura assessment text paste karo)                                       
+  <BRIEF END>                                                                   
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ I read CLAUDE.md, but I can't write ARCHITECTURE.md yet because the brief
+  didn't come through. Between <BRIEF START> and <BRIEF END> there's only the
+  placeholder (yahan pura assessment text paste karo). Without it I don't know
+  what section 6's 10 questions are, and any assumptions I listed would be
+  guesses about a document I haven't seen.
+
+  Please paste the full assessment text, or save it as a file in the project
+  folder (for example BRIEF.md) and tell me.
+
+  CLAUDE.md already fixes a lot of the design, so once I have the brief I'll
+  build on it:
+
+  - Request flow: browser → Express → session (holds only the userId) → reload
+    the user's role and groups from the DB → loadDocOr404(action) → can(user, 
+    action, doc) in server/src/authz/policy.ts → Mongo and/or disk → response.
+    If the user isn't allowed, the answer is always 404, never 403.
+  - Permission rule: the effective level is the higher of the user's direct
+    grant and their group grants, then capped by role (Viewer can at most view,
+    Editor can share only at view level, Admin can do everything).
+  - Uploads: PDF, CSV or TXT only, up to 5MB, checked by magic bytes. The file
+    is written to a temp path, then the DB is updated, then the file is renamed
+    into place. Version numbers come from an atomic $inc counter.
+  - The data-model question you asked about: I'll most likely propose storing
+    each document's grants on the document itself (grants: [{ principalType, 
+    principalId, level }]) with a multikey index on grants.principalId.
+    "Documents a user can see" then becomes one indexed query using $or over the
+    user's own id, their group ids, and owner/admin. Lists, search and counts
+    would all reuse that same filter function, so they can't drift apart from
+    can(). I'll weigh this against a separate grants collection in the doc.
+
+  Once you paste the brief, I'll write only ARCHITECTURE.md (the 10 answers, the
+  Mermaid diagram, the data model with indexes, and the assumptions) and no
+  code files.
+
+✻ Baked for 13s · done 9:28 AM
+
+❯ I have now pasted the full assessment brief into @BRIEF.md (earlier it had    
+  the wrong content). Read @CLAUDE.md and @BRIEF.md, then do exactly the design 
+  task from my previous message: ARCHITECTURE.md only, no code files.           
+                                                                                
+  On the data model: embedding grants inside the document with a multikey index 
+  on grants.principalId is fine with me. In the doc, compare it with a          
+  separate grants collection and justify the choice. Also cover:                
+  - Restore must bring sharing back exactly, so grants must not be deleted on   
+  soft delete.                                                                  
+  - Removing a user from a group must cut access immediately, so group          
+  membership is resolved at request time and never copied into grants.          
+  ⎿  Read BRIEF.md (1 lines)
+  ⎿  Read CLAUDE.md (28 lines)
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ BRIEF.md is still empty, so I haven't written ARCHITECTURE.md. The file is 0
+  bytes on disk and was last modified at 09:33. The paste probably didn't save,
+  or it went into an unsaved editor tab or a different BRIEF.md.
+
+  Can you save the file (Cmd+S) and check it shows content? To confirm, type ! 
+  wc -c BRIEF.md and it should print more than 0. You can also paste the brief
+  straight into the chat.
+
+  I'm holding off on writing a partial ARCHITECTURE.md because two of the three
+  parts depend on the brief: the 10 answers come from section 6, and the
+  assumptions are about where the brief is silent. Anything I wrote now would be
+  guesswork you'd have to undo.
+
+  I've noted your data-model decisions for when I write it:
+
+  - Grants embedded in the document, with a multikey index on
+    grants.principalId. I'll compare this with a separate grants collection and
+    explain why embedding wins.
+  - Soft delete keeps grants untouched. It only sets deletedAt, so a restore
+    brings sharing back exactly as it was.
+  - Group membership is checked at request time. It's never copied into grants:
+    a group grant stores only the group's id, and the user's current groups are
+    reloaded on every request. Removing someone from a group therefore cuts
+    their access on their very next request.
+
+✻ Worked for 11s · done 9:34 AM
+
+❯ I replaced @BRIEF.md with the full assessment brief. First confirm you can    
+  see section 6 (10 architecture questions). Then write ARCHITECTURE.md as      
+  planned: all 10 questions, both Mermaid diagrams, data model table with       
+  indexes, the hard cases, Assumptions, and Threat model. Use the data-model    
+  decisions you already noted (embedded grants, soft delete keeps grants, group 
+  membership resolved per request). No code files.                              
+  ⎿  Read BRIEF.md (263 lines)
+
+⏺ I can see section 6 in BRIEF.md: all 10 questions, from the request flow
+  diagram (Q1) through what was left out (Q10). Sections 7 (threat model) and
+  5.1–5.6 (the challenge features) also feed into the design. Writing
+  ARCHITECTURE.md now.
+
+⏺ Write(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Wrote 380 lines to ~/Desktop/datastrike/ARCHITECTURE.md
+      1 # ARCHITECTURE — DataStride Secure Document Workspace
+      2 
+      3 > Status: **design draft, written before implementation.** Sectio
+        ns marked *Decision* are choices where the brief leaves room; the
+        y will be mirrored into `DECISIONS.md` once approved.
+      4 
+      5 Stack (fixed by CLAUDE.md): TypeScript strict, React + Vite clien
+        t, Express + Mongoose server, MongoDB, files on local disk under
+        `server/storage/`, tests with Vitest + Supertest + mongodb-memory
+        -server (`npm test`).
+     … +375 lines (ctrl+o to expand)
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      194      active --> active: new version / share / unshare / links
+      195      active --> trashed: DELETE (owner or admin)<br/>set delete
+           dAt, deletedBy, purgeAt = now + 7d
+      196      trashed --> active: restore (owner or admin)<br/>unset del
+           etedAt, deletedBy, purgeAt
+      197 -    trashed --> purging: purge now OR janitor when purgeAt <= 
+          -now                                                           
+      197 +    trashed --> purging: purge now OR janitor once purgeAt has
+          + passed                                                       
+      198      purging --> [*]: files unlinked, then versions, links, doc
+            rows removed
+      199  ```
+      200 
+
+⏺ I've written ARCHITECTURE.md and created no code files. It covers all 10
+  questions from section 6, two Mermaid diagrams (the request flow and the
+  document lifecycle), the data model table with indexes, the hard cases,
+  assumptions, and the threat model. I haven't rendered the diagrams, so check
+  they display correctly in your Markdown viewer.
+
+  It's about twice the brief's "two to three pages". Tell me if you want it
+  trimmed.
+
+  Your three data-model decisions are in, as agreed:
+  - Grants are stored inside the document, with a comparison against a separate
+    collection and why embedding wins (§2.2).
+  - Soft delete only changes the document's state. Grants, versions and files
+    stay untouched, so a restore brings everything back exactly.
+  - Group membership is checked on every request from the user's current groups.
+    Group grants hold only the group's id, so removing someone cuts their
+    access on their next request.
+
+  Where I went beyond or bent CLAUDE.md — please check these:
+  1. Upload order. CLAUDE.md says temp file → commit DB → rename. I kept that
+     order by first writing the version record as pending, then renaming the
+     file, then marking it committed. A cleanup job sorts out pending records
+     left by a crash.
+  2. Version numbers can have gaps. A failed upload uses up its number. Numbers
+     stay unique and increasing.
+  3. Trashed documents and non-owners. People who had access see the document's
+     name, who deleted it and when in their list. Every other request from them
+     returns 404, to stay with the "deny = 404" rule.
+  4. Share links during trash and restore. Links are not revoked when a document
+     is trashed, only blocked. After a restore, links that haven't expired work
+     again, to match "sharing exactly as it was". Their timers keep running
+     while the document is in the trash.
+  5. Links depend on their creator. Each time a link is used, the server
+     re-checks that its creator could still create it. A creator who is demoted
+     or loses access takes their links down with them.
+  6. Who can share. Only owners and admins can share, delete or create links. An
+     edit grant means "can upload new versions" only. The brief says "owners
+     and admins" for sharing, but a different reading is possible.
+  7. How strict "view only" is. Link viewers can't edit, share or browse, and
+     lose access the moment the link expires. I'm not trying to stop them saving
+     a copy, because a browser can't really prevent that, and I say so in the
+     doc.
+  8. Seven-day purge. A cleanup job inside the app removes old trash, not a
+     MongoDB TTL index. A TTL index would delete the record but leave the files
+     on disk.
+
+  Once you've corrected the plan, I'll copy the key decisions into DECISIONS.md
+  and the assumptions into the README, then wait for your go-ahead before
+  writing code.
+
+✻ Cooked for 3m 40s · done 9:44 AM
+
+❯ Review of ARCHITECTURE.md. Overall I approve the design. Three corrections:   
+                                                                                
+  1. SCOPE. We have ~2 hours left. Keep the full design in the doc, but add a   
+  section "Implementation scope" with two lists:                                
+     - MVP (build now): users/groups/documents/versions/sharelinks models,      
+  session with userId only + loadUser per request, policy.ts + docRoute helper  
+  + loadDocOr404, upload with temp->$inc->rename, versions, sharing with role   
+  caps, trash/restore/purge + janitor that purges after 7 days (files first,    
+  then rows), share links with hash + 410 + polling viewer, role change + group 
+  admin APIs, the full test matrix.                                             
+     - Designed only (not built unless time remains): 'uploading'/'purging'     
+  recovery states, pending-version recovery and orphan sweep, connect-mongo     
+  (use memory store, note it in Q9), rate limiting, CSP sandbox, last-admin     
+  guard, RFC 5987 filenames.                                                    
+       Keep the MVP simple: a version row is inserted only AFTER the file       
+  rename succeeds; on failure delete the temp file.                             
+  2. Line 174 (CSP sandbox for PDF): Chrome's built-in PDF viewer often refuses 
+  to render in a sandboxed response/iframe. Remove sandbox from the PDF path;   
+  keep nosniff, inline, no-store. Mark it "to verify".                          
+  3. Line 3: remove the DECISIONS.md mention. I will write DECISIONS.md myself. 
+                                                                                
+  Update ARCHITECTURE.md with these changes only, then stop.                    
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      1  # ARCHITECTURE — DataStride Secure Document Workspace
+      2 
+      3 -> Status: **design draft, written before implementation.** Secti
+        -ons marked *Decision* are choices where the brief leaves room; t
+        -hey will be mirrored into `DECISIONS.md` once approved.         
+      3 +> Status: **design draft, written before implementation.** Secti
+        +ons marked *Decision* are choices where the brief leaves room.  
+      4 
+      5  Stack (fixed by CLAUDE.md): TypeScript strict, React + Vite clie
+         nt, Express + Mongoose server, MongoDB, files on local disk unde
+         r `server/storage/`, tests with Vitest + Supertest + mongodb-mem
+         ory-server (`npm test`).
+      6 
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 34 lines
+       6 
+       7  ---
+       8 
+       9 +## Implementation scope                                        
+      10 +                                                               
+      11 +This document describes the full design. With about 2 hours lef
+         +t, only the MVP below gets built. Everything under "Designed on
+         +ly" stays documented but is built only if time remains.        
+      12 +                                                               
+      13 +**MVP (build now)**                                            
+      14 +                                                               
+      15 +- Models: `users`, `groups`, `documents` (with embedded grants)
+         +, `versions`, `sharelinks`.                                    
+      16 +- Session holding only `userId`, plus `loadUser` on every reque
+         +st.                                                            
+      17 +- `authz/policy.ts`, the `docRoute` helper and `loadDocOr404`. 
+      18 +- Upload: temp file → `$inc` version number → rename into `obje
+         +cts/`.                                                         
+      19 +  - A version row is inserted **only after the rename succeeds*
+         +*.                                                             
+      20 +  - On any failure the temp file is deleted.                   
+      21 +  - A brand-new document's row is likewise inserted only after 
+         +its first file is in place.                                    
+      22 +- Version history and downloads of earlier versions.           
+      23 +- Sharing with role caps, enforced both when a grant is made an
+         +d when access is checked.                                      
+      24 +- Trash, restore and permanent delete (purge).                 
+      25 +  - A janitor purges documents 7 days after deletion.          
+      26 +  - Purge order: files first, then the version, link and docume
+         +nt rows.                                                       
+      27 +- Share links: the token is stored as a hash, invalid links ret
+         +urn 410, and the viewer polls for expiry.                      
+      28 +- Role-change API and group admin APIs.                        
+      29 +- The full test matrix (§3), plus tests for trash, links, group
+         + removal and role changes.                                     
+      30 +                                                               
+      31 +**Designed only (not built unless time remains)**              
+      32 +                                                               
+      33 +- The `uploading` and `purging` recovery states. MVP consequenc
+         +e: a restore that races a purge is not guarded; accepted for th
+         +e MVP.                                                         
+      34 +- Pending-version recovery and the orphan-file sweep (§7). In t
+         +he MVP only the "delete temp file on failure" path exists. A cr
+         +ash between the rename and the row insert can leave an unrefere
+         +nced file; this is a known limitation.                         
+      35 +- `connect-mongo`. The MVP uses the default in-memory session s
+         +tore (see §9).                                                 
+      36 +- Rate limiting.                                               
+      37 +- CSP `sandbox` on content responses.                          
+      38 +- Last-admin guard.                                            
+      39 +- RFC 5987 `filename*` encoding in download headers.           
+      40 +                                                               
+      41 +---                                                            
+      42 +                                                               
+      43  ## 1. Main parts and request flow
+      44 
+      45  **Parts**
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 2 lines, removed 2 lines
+      205    - read-only, single-document scope;
+      206    - no download button in our UI;
+      207    - `Content-Disposition: inline`, `Cache-Control: no-store`,
+           `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referr
+           er`;
+      208 -  - CSP `sandbox` on the content response.                    
+      209 -- TXT/CSV render as text or a table from fetched data. PDF ren
+          -ders in the browser's built-in viewer inside a sandboxed ifram
+          -e.                                                            
+      208 +  - CSP `sandbox` on TXT/CSV content responses only.          
+      209 +- TXT/CSV render as text or a table from fetched data. PDF ren
+          +ders in the browser's built-in viewer inside an iframe, with *
+          +*no sandbox** on either the response or the iframe. Chrome's b
+          +uilt-in PDF viewer often refuses to render inside a sandbox. T
+          +he PDF path keeps `nosniff`, `inline` and `no-store`. **To ver
+          +ify** in Chrome, Firefox and Safari during implementation.    
+      210  - **Accepted:** the person viewing already has the bytes. They
+            can screenshot, print, use the PDF viewer's save button, or u
+           se devtools. Preventing copies is DRM, and that is not achieva
+           ble in a browser. "View only" here means *no edit, no share, n
+           o browsing, and no access after expiry*, not "no copy". Next s
+           tep: pdf.js canvas rendering with a watermark (§10).
+      211 
+      212  **What could go wrong, and what is accepted:**
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      330 
+      331  | What breaks | Why | Fix |
+      332  |---|---|---|
+      333 -| Sessions | In-memory session store is per process | Already 
+          -`connect-mongo` (or Redis). Any instance can serve any request
+          -. |                                                           
+      333 +| Sessions | The MVP uses the default in-memory session store,
+          + which is per process: a user logged in on A is logged out on 
+          +B, and every restart logs everyone out | Switch to `connect-mo
+          +ngo` (or Redis), already in the full design. Any instance can 
+          +then serve any request. Sticky sessions are only a stopgap. | 
+      334  | Files | Each instance has its own local disk; a version uplo
+           aded to A is missing on B | S3 (or shared EFS). Temp files sta
+           y instance-local, which is fine because one request runs on on
+           e instance. |
+      335  | Janitor runs N times | Each instance runs its own interval |
+            Transitions are already atomic and idempotent, so duplicates
+           are harmless but wasteful. Run it as a single scheduled task,
+           or take a Mongo lease lock (`locks` doc with `expiresAt`). |
+      336  | Rate limiting | Per-process counters are multiplied by N | R
+           edis-backed limiter or WAF |
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      406  1. **ID guessing / IDOR** on documents, versions or links. *De
+           fended:* every doc route goes through `loadDocOr404`; versions
+            are looked up by `{docId, number}` under an already-authorize
+           d doc; the 404 is uniform.
+      407  2. **Privilege escalation through sharing** (Editor grants `ed
+           it`, Viewer gets `edit`, tampered `level`). *Defended:* the ro
+           le cap is applied at grant time **and** at evaluation time.
+      408  3. **Stale privileges after a role or group change.** *Defende
+           d:* the user is reloaded on every request and nothing is cache
+           d in the session.
+      409 -4. **Malicious uploads** (renamed executable, HTML or SVG for 
+          -XSS, zip bombs, oversized files). *Defended:* magic-byte and U
+          -TF-8 validation, a 5 MB streaming limit, the server sets its o
+          -wn Content-Type, `nosniff`, downloads use `attachment`, and th
+          -e CSP sandbox applies.                                        
+      409 +4. **Malicious uploads** (renamed executable, HTML or SVG for 
+          +XSS, zip bombs, oversized files). *Defended:* magic-byte and U
+          +TF-8 validation, a 5 MB streaming limit, the server sets its o
+          +wn Content-Type, `nosniff`, downloads use `attachment`, and th
+          +e CSP sandbox applies to TXT/CSV link content (not PDF; see §4
+          +).                                                            
+      410  5. **Path traversal through the filename.** *Defended:* storag
+           e keys are generated server-side.
+      411  6. **Share-link abuse** (brute force, leakage, reuse after exp
+           iry). *Defended:* 256-bit token stored as a hash, server-side
+           expiry and revocation on every request, rate limiting, no-refe
+           rrer, no logging of tokens. *Accepted:* forwarding a valid lin
+           k, and copies made by the recipient while it is valid.
+      412  7. **CSRF and session theft.** *Defended:* httpOnly + SameSite
+           =Lax cookie (Secure in production), session regenerated on log
+           in, state-changing routes accept only JSON or multipart from s
+           ame-site requests.
+
+⏺ I've made all three corrections in ARCHITECTURE.md, and nothing else in the
+  design changed.
+
+  1. Implementation scope: a new section right after the stack line, with your
+     MVP list and your "Designed only" list.
+     - It states your simplified upload: the version row is inserted only after
+       the rename succeeds, and the temp file is deleted on any failure.
+     - It notes two consequences of leaving the recovery states out of the MVP.
+       A restore that races a purge isn't guarded, and a crash between the
+       rename and the row insert can leave an unreferenced file. Both are listed
+       as known limitations.
+     - Q9's sessions row now says the MVP uses the in-memory store and that
+       connect-mongo is the fix.
+  2. PDF sandbox: removed from the PDF path in §4, which keeps nosniff, inline
+     and no-store and is marked to verify. The sandbox stays on TXT/CSV only. I
+     also corrected threat-model line 4, which still said the sandbox applies
+     everywhere.
+  3. Line 3: the DECISIONS.md mention is gone.
+
+  The new MVP upload order differs from CLAUDE.md's "temp file first, then
+  commit DB, then rename". The MVP now renames the file before writing the
+  database row. CLAUDE.md still states the old order, so you may want to update
+  it to match.
+
+✻ Cooked for 19s · done 9:50 AM
+
+❯ /export ai-history/01-architecture.txt                                        
+  ⎿  Conversation exported to
+     /Users/abhijeetkrshah/Desktop/datastrike/ai-history/01-architecture.txt
+
+❯ Good catch on CLAUDE.md. Do these, then build step 1:                         
+                                                                                
+  A. Update CLAUDE.md upload rule to: "write to temp file -> validate -> $inc   
+  versionSeq -> rename into storage -> insert version row; delete temp file on  
+  any failure."                                                                 
+  B. Put two cheap items back into MVP in ARCHITECTURE.md: (1)                  
+  delete/restore/purge use conditional state updates so restore and purge can't 
+  both win; (2) the janitor also deletes files in storage with no version row   
+  older than 1 hour, so a crash can't leave unreferenced files (brief 5.5).     
+                                                                                
+  BUILD STEP 1 (MVP scope from ARCHITECTURE.md):                                
+  - Root package.json with npm workspaces ["server","client"], scripts: dev     
+  (concurrently runs both), test, seed.                                         
+  - /server: Express + TypeScript strict, tsx for dev, mongoose,                
+  express-session (memory store), bcrypt, multer, dotenv; dev deps vitest,      
+  supertest, mongodb-memory-server.                                             
+    Folder layout: src/app.ts (createApp for tests), src/index.ts,              
+  src/config.ts, src/models/, src/authz/, src/routes/, src/middleware/,         
+  src/storage/, src/jobs/, src/seed.ts, test/.                                  
+  - /client: Vite React TS, proxy /api to http://localhost:4000.                
+  - .env.example: PORT=4000, MONGO_URI=mongodb://localhost:27017/datastride,    
+  SESSION_SECRET=change-me, STORAGE_DIR=./storage. Copy it to .env.             
+  - Mongoose models exactly as ARCHITECTURE.md §2 with the listed indexes.      
+  - POST /api/login, POST /api/logout, GET /api/me. Session stores only userId. 
+  loadUser middleware reloads role + groupIds on every request; 401 if          
+  missing.                                                                      
+  - npm run seed: alice (admin), bob (editor), charlie (editor), david          
+  (viewer), password Password123!, idempotent upsert.                           
+    Install deps, run seed, start the server, and prove login works with curl.  
+  Show me the final folder tree.                                                
+
+  Read 1 file, ran 2 shell commands (ctrl+o to expand)
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)  ⎿  Added 7 lines
+      24  - Trash, restore and permanent delete (purge).
+      25    - A janitor purges documents 7 days after deletion.
+      26    - Purge order: files first, then the version, link and docume
+          nt rows.
+      27 +  - Delete, restore and purge are **conditional state updates**
+         +:                                                              
+      28 +    - delete: `{_id, state:'active'}` → `trashed`              
+      29 +    - restore: `{_id, state:'trashed'}` → `active`             
+      30 +    - purge claim: `{_id, state:'trashed'}` → `purging`, used o
+         +nly as a lock value                                            
+      31 +                                                               
+      32 +    A restore and a purge therefore can't both win. The janitor
+         + also picks up any document left in `purging` and finishes it, 
+         +which is safe because every purge step is idempotent.          
+      33 +  - Orphan sweep: the janitor also deletes files in `objects/` 
+         +that are older than 1 hour and have no version row. A crash bet
+         +ween the rename and the row insert therefore can't leave an unr
+         +eferenced file behind (brief 5.5).                             
+      34  - Share links: the token is stored as a hash, invalid links ret
+          urn 410, and the viewer polls for expiry.
+      35  - Role-change API and group admin APIs.
+      36  - The full test matrix (§3), plus tests for trash, links, group
+           removal and role changes.
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 3 lines, removed 2 lines
+      37 
+      38  **Designed only (not built unless time remains)**
+      39 
+      40 -- The `uploading` and `purging` recovery states. MVP consequenc
+         -e: a restore that races a purge is not guarded; accepted for th
+         -e MVP.                                                         
+      41 -- Pending-version recovery and the orphan-file sweep (§7). In t
+         -he MVP only the "delete temp file on failure" path exists. A cr
+         -ash between the rename and the row insert can leave an unrefere
+         -nced file; this is a known limitation.                         
+      40 +- The `uploading` document state. The MVP inserts a new documen
+         +t's row only after its first file is in place.                 
+      41 +- `pending` version rows and their recovery (§7). The MVP has n
+         +o pending rows: the row is inserted after the rename, and the o
+         +rphan sweep (MVP) covers a crash in between.                   
+      42 +- Sweeping stale temp files left by a crashed process (`tmp/` o
+         +lder than 1 hour).                                             
+      43  - `connect-mongo`. The MVP uses the default in-memory session s
+          tore (see §9).
+      44  - Rate limiting.
+      45  - CSP `sandbox` on content responses.
+
+⏺ Update(~/Desktop/datastrike/CLAUDE.md)
+  ⎿  Added 1 line, removed 1 line
+      18 
+      19  ## Documents
+      20  - Allowed: PDF, CSV, TXT only, max 5MB. Validate by content/mag
+          ic bytes, not just extension.
+      21 -- Write upload to temp file first, then commit DB, then rename.
+         - Clean up on failure.                                          
+      21 +- Upload: write to temp file -> validate -> $inc versionSeq -> 
+         +rename into storage -> insert version row; delete temp file on 
+         +any failure.                                                   
+      22  - Version numbers via atomic counter ($inc), never versions.len
+          gth + 1.
+      23 
+      24  ## Working style
+
+⏺ Docs updated. Now scaffolding. MongoDB isn't installed locally but Docker is
+  running, so I'll start a local Mongo container for dev.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/package.json)
+  ⎿  Wrote 14 lines to ~/Desktop/datastrike/package.json
+       1 {
+       2   "name": "datastride-workspace",
+       3   "private": true,
+       4   "workspaces": [
+       5     "server",
+       6     "client"
+       7   ],
+       8   "scripts": {
+       9     "dev": "concurrently -n server,client -c blue,green \"npm ru
+         n dev -w server\" \"npm run dev -w client\"",
+     … +5 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/.gitignore)
+  ⎿  Wrote 6 lines to ~/Desktop/datastrike/.gitignore
+      1 node_modules/
+      2 dist/
+      3 .env
+      4 server/storage/
+      5 *.log
+      6 .DS_Store
+
+⏺ Write(~/Desktop/datastrike/.env.example)
+  ⎿  Wrote 4 lines to ~/Desktop/datastrike/.env.example
+      1 PORT=4000
+      2 MONGO_URI=mongodb://localhost:27017/datastride
+      3 SESSION_SECRET=change-me
+      4 STORAGE_DIR=./storage
+
+⏺ Write(~/Desktop/datastrike/server/package.json)
+  ⎿  Wrote 12 lines to ~/Desktop/datastrike/server/package.json
+       1 {
+       2   "name": "server",
+       3   "private": true,
+       4   "type": "module",
+       5   "scripts": {
+       6     "dev": "tsx watch src/index.ts",
+       7     "start": "tsx src/index.ts",
+       8     "seed": "tsx src/seed.ts",
+       9     "test": "vitest run",
+      10     "typecheck": "tsc --noEmit"
+     … +2 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/tsconfig.json)
+  ⎿  Wrote 17 lines to ~/Desktop/datastrike/server/tsconfig.json
+       1 {
+       2   "compilerOptions": {
+       3     "target": "ES2022",
+       4     "module": "NodeNext",
+       5     "moduleResolution": "NodeNext",
+       6     "strict": true,
+       7     "noUncheckedIndexedAccess": true,
+       8     "noImplicitOverride": true,
+       9     "esModuleInterop": true,
+      10     "skipLibCheck": true,
+     … +7 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/vitest.config.ts)
+  ⎿  Wrote 12 lines to ~/Desktop/datastrike/server/vitest.config.ts
+       1 import { defineConfig } from 'vitest/config';
+       2 
+       3 export default defineConfig({
+       4   test: {
+       5     environment: 'node',
+       6     include: ['test/**/*.test.ts'],
+       7     // First run downloads a mongod binary for mongodb-memory-se
+         rver.
+       8     hookTimeout: 120_000,
+       9     testTimeout: 30_000,
+     … +3 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/config.ts)
+  ⎿  Wrote 34 lines to ~/Desktop/datastrike/server/src/config.ts
+      1 import path from 'node:path';
+      2 import { fileURLToPath } from 'node:url';
+      3 import dotenv from 'dotenv';
+      4 
+      5 const serverRoot = path.resolve(path.dirname(fileURLToPath(import
+        .meta.url)), '..');
+      6 const repoRoot = path.resolve(serverRoot, '..');
+      7 
+      8 // .env lives at the repo root (copied from .env.example).
+      9 dotenv.config({ path: path.join(repoRoot, '.env') });
+     … +25 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/models/User.ts)
+  ⎿  Wrote 22 lines to ~/Desktop/datastrike/server/src/models/User.ts
+       1 import { Schema, model, type InferSchemaType, type Types } from
+         'mongoose';
+       2 
+       3 export const ROLES = ['admin', 'editor', 'viewer'] as const;
+       4 export type Role = (typeof ROLES)[number];
+       5 
+       6 const userSchema = new Schema(
+       7   {
+       8     username: { type: String, required: true, unique: true, lowe
+         rcase: true, trim: true },
+     … +14 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/models/Group.ts)
+  ⎿  Wrote 13 lines to ~/Desktop/datastrike/server/src/models/Group.ts
+       1 import { Schema, model, type InferSchemaType, type Types } from
+         'mongoose';
+       2 
+       3 const groupSchema = new Schema(
+       4   {
+       5     name: { type: String, required: true, unique: true, trim: tr
+         ue },
+       6     createdBy: { type: Schema.Types.ObjectId, ref: 'User', requi
+         red: true },
+       7   },
+     … +6 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/models/Document.ts)
+  ⎿  Wrote 69 lines to ~/Desktop/datastrike/server/src/models/Document.ts
+       1 import { Schema, model, type InferSchemaType, type Types } from
+         'mongoose';
+       2 
+       3 export const DOC_TYPES = ['pdf', 'csv', 'txt'] as const;
+       4 export type DocType = (typeof DOC_TYPES)[number];
+       5 
+       6 // 'uploading' is designed-only (ARCHITECTURE "Implementation sc
+         ope"); 'purging' is the purge lock value.
+       7 export const DOC_STATES = ['uploading', 'active', 'trashed', 'pu
+         rging'] as const;
+     … +62 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/models/Version.ts)
+  ⎿  Wrote 26 lines to ~/Desktop/datastrike/server/src/models/Version.ts
+       1 import { Schema, model, type InferSchemaType, type Types } from
+         'mongoose';
+       2 
+       3 const versionSchema = new Schema(
+       4   {
+       5     docId: { type: Schema.Types.ObjectId, ref: 'Document', requi
+         red: true },
+       6     number: { type: Number, required: true },
+       7     // Server-generated path relative to STORAGE_DIR; never deri
+         ved from the user's filename.
+     … +19 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/models/ShareLink.ts)
+  ⎿  Wrote 22 lines to ~/Desktop/datastrike/server/src/models/ShareLink.ts
+       1 import { Schema, model, type InferSchemaType, type Types } from
+         'mongoose';
+       2 
+       3 const SEVEN_DAYS_S = 7 * 24 * 60 * 60;
+       4 
+       5 const shareLinkSchema = new Schema(
+       6   {
+       7     docId: { type: Schema.Types.ObjectId, ref: 'Document', requi
+         red: true },
+       8     // sha256(token). The raw token is returned once at creation
+     … +15 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/models/index.ts)
+  ⎿  Wrote 5 lines to ~/Desktop/datastrike/server/src/models/index.ts
+      1 export * from './User.js';
+      2 export * from './Group.js';
+      3 export * from './Document.js';
+      4 export * from './Version.js';
+      5 export * from './ShareLink.js';
+
+⏺ Update(~/Desktop/datastrike/server/src/models/Document.ts)
+  ⎿  Added 2 lines, removed 2 lines
+      51    { timestamps: true },
+      52  );
+      53 
+      54 -documentSchema.pre('validate', function setFilenameLower(next) 
+         -{                                                              
+      54 +// Synchronous hook (no `next`), so it works the same on Mongoo
+         +se 8 and 9.                                                    
+      55 +documentSchema.pre('validate', function setFilenameLower() {   
+      56    if (this.filename) this.filenameLower = this.filename.toLower
+          Case();
+      56 -  next();                                                      
+      57  });
+      58 
+      59  // §2.3 indexes
+
+⏺ Write(~/Desktop/datastrike/server/src/types.d.ts)
+  ⎿  Wrote 27 lines to ~/Desktop/datastrike/server/src/types.d.ts
+       1 import type { Types } from 'mongoose';
+       2 import type { Role } from './models/User.js';
+       3 
+       4 /** Fresh per request: reloaded from MongoDB by loadUser, never 
+         cached in the session. */
+       5 export interface AuthUser {
+       6   _id: Types.ObjectId;
+       7   username: string;
+       8   displayName: string;
+       9   role: Role;
+     … +18 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/middleware/loadUser.ts)
+  ⎿  Wrote 46 lines to
+     ~/Desktop/datastrike/server/src/middleware/loadUser.ts
+       1 import type { NextFunction, Request, Response } from 'express';
+       2 import { isValidObjectId } from 'mongoose';
+       3 import { User } from '../models/User.js';
+       4 import type { AuthUser } from '../types.js';
+       5 
+       6 /**
+       7  * Reloads the user (role + groupIds) from MongoDB on EVERY requ
+         est.
+       8  * Role and group changes therefore apply on the user's very nex
+         t action (brief 5.3, 5.4).
+     … +38 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/middleware/errorHandler.ts)  ⎿  Wrote 12 lines to
+     ~/Desktop/datastrike/server/src/middleware/errorHandler.ts
+       1 import type { ErrorRequestHandler } from 'express';
+       2 
+       3 /** Last-resort handler: never leak stack traces or internals to
+          the client. */
+       4 export const errorHandler: ErrorRequestHandler = (err, _req, res
+         , _next) => {
+       5   if (err?.type === 'entity.parse.failed') {
+       6     res.status(400).json({ error: 'Malformed JSON body' });
+       7     return;
+       8   }
+     … +4 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/auth.ts)
+  ⎿  Wrote 69 lines to ~/Desktop/datastrike/server/src/routes/auth.ts
+       1 import { Router, type Request } from 'express';
+       2 import bcrypt from 'bcrypt';
+       3 import { User } from '../models/User.js';
+       4 import { currentUser, loadUser } from '../middleware/loadUser.js
+         ';
+       5 import type { AuthUser } from '../types.js';
+       6 
+       7 // Compared against when the username doesn't exist, so response
+          time doesn't reveal valid usernames.
+       8 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
+     … +61 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/storage/paths.ts)
+  ⎿  Wrote 17 lines to ~/Desktop/datastrike/server/src/storage/paths.ts
+       1 import fs from 'node:fs/promises';
+       2 import path from 'node:path';
+       3 
+       4 /** Layout under STORAGE_DIR: tmp/ for in-flight uploads, object
+         s/<docId>/<versionId> for committed files. */
+       5 export function storagePaths(storageDir: string) {
+       6   return {
+       7     root: storageDir,
+       8     tmp: path.join(storageDir, 'tmp'),
+       9     objects: path.join(storageDir, 'objects'),
+     … +8 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/app.ts)
+  ⎿  Wrote 44 lines to ~/Desktop/datastrike/server/src/app.ts
+       1 import express from 'express';
+       2 import session from 'express-session';
+       3 import { authRouter } from './routes/auth.js';
+       4 import { errorHandler } from './middleware/errorHandler.js';
+       5 
+       6 export interface AppOptions {
+       7   sessionSecret: string;
+       8   storageDir: string;
+       9   isProduction?: boolean;
+      10 }
+     … +34 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/index.ts)
+  ⎿  Wrote 26 lines to ~/Desktop/datastrike/server/src/index.ts
+       1 import mongoose from 'mongoose';
+       2 import { loadConfig } from './config.js';
+       3 import { createApp } from './app.js';
+       4 import { ensureStorageDirs } from './storage/paths.js';
+       5 
+       6 async function main() {
+       7   const config = loadConfig();
+       8   await mongoose.connect(config.mongoUri);
+       9   await mongoose.syncIndexes();
+      10   await ensureStorageDirs(config.storageDir);
+     … +16 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/seed.ts)
+  ⎿  Wrote 47 lines to ~/Desktop/datastrike/server/src/seed.ts
+       1 import mongoose from 'mongoose';
+       2 import bcrypt from 'bcrypt';
+       3 import { loadConfig } from './config.js';
+       4 import { User, type Role } from './models/User.js';
+       5 
+       6 // Demo credentials (documented in README; not secrets).
+       7 export const DEMO_PASSWORD = 'Password123!';
+       8 
+       9 export const DEMO_USERS: { username: string; displayName: string
+         ; role: Role }[] = [
+     … +38 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/test/helpers.ts)
+  ⎿  Wrote 34 lines to ~/Desktop/datastrike/server/test/helpers.ts
+       1 import os from 'node:os';
+       2 import path from 'node:path';
+       3 import fs from 'node:fs/promises';
+       4 import mongoose from 'mongoose';
+       5 import { MongoMemoryServer } from 'mongodb-memory-server';
+       6 import { createApp } from '../src/app.js';
+       7 import { ensureStorageDirs } from '../src/storage/paths.js';
+       8 
+       9 export interface TestEnv {
+      10   app: ReturnType<typeof createApp>;
+     … +24 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/test/auth.test.ts)
+  ⎿  Wrote 69 lines to ~/Desktop/datastrike/server/test/auth.test.ts
+       1 import { afterAll, beforeAll, describe, expect, it } from 'vites
+         t';
+       2 import request from 'supertest';
+       3 import { User } from '../src/models/User.js';
+       4 import { DEMO_PASSWORD, seedUsers } from '../src/seed.js';
+       5 import { startTestEnv, type TestEnv } from './helpers.js';
+       6 
+       7 let env: TestEnv;
+       8 
+       9 beforeAll(async () => {
+     … +60 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/client/package.json)
+  ⎿  Wrote 11 lines to ~/Desktop/datastrike/client/package.json
+       1 {
+       2   "name": "client",
+       3   "private": true,
+       4   "type": "module",
+       5   "scripts": {
+       6     "dev": "vite",
+       7     "build": "tsc --noEmit && vite build",
+       8     "preview": "vite preview",
+       9     "typecheck": "tsc --noEmit"
+      10   }
+     … +1 line (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/client/vite.config.ts)
+  ⎿  Wrote 12 lines to ~/Desktop/datastrike/client/vite.config.ts
+       1 import { defineConfig } from 'vite';
+       2 import react from '@vitejs/plugin-react';
+       3 
+       4 export default defineConfig({
+       5   plugins: [react()],
+       6   server: {
+       7     port: 5173,
+       8     proxy: {
+       9       '/api': 'http://localhost:4000',
+      10     },
+     … +2 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/client/tsconfig.json)
+  ⎿  Wrote 16 lines to ~/Desktop/datastrike/client/tsconfig.json
+       1 {
+       2   "compilerOptions": {
+       3     "target": "ES2022",
+       4     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+       5     "module": "ESNext",
+       6     "moduleResolution": "Bundler",
+       7     "jsx": "react-jsx",
+       8     "strict": true,
+       9     "noUncheckedIndexedAccess": true,
+      10     "isolatedModules": true,
+     … +6 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/client/index.html)
+  ⎿  Wrote 12 lines to ~/Desktop/datastrike/client/index.html
+       1 <!doctype html>
+       2 <html lang="en">
+       3   <head>
+       4     <meta charset="UTF-8" />
+       5     <meta name="viewport" content="width=device-width, initial-s
+         cale=1.0" />
+       6     <title>DataStride Workspace</title>
+       7   </head>
+       8   <body>
+       9     <div id="root"></div>
+     … +3 lines (ctrl+o to expand)
+
+⏺ Write(main.tsx)
+  ⎿  Wrote 12 lines to main.tsx
+       1 import { StrictMode } from 'react';
+       2 import { createRoot } from 'react-dom/client';
+       3 import { App } from './App';
+       4 
+       5 const root = document.getElementById('root');
+       6 if (!root) throw new Error('#root missing');
+       7 
+       8 createRoot(root).render(
+       9   <StrictMode>
+      10     <App />
+     … +2 lines (ctrl+o to expand)
+
+⏺ Write(App.tsx)
+  ⎿  Wrote 28 lines to App.tsx
+       1 import { useEffect, useState } from 'react';
+       2 
+       3 // Step 1 placeholder: proves the /api proxy and session work. R
+         eal UI comes in a later step.
+       4 type Me = { username: string; displayName: string; role: string
+         };
+       5 
+       6 export function App() {
+       7   const [me, setMe] = useState<Me | null | undefined>(undefined)
+         ;
+     … +21 lines (ctrl+o to expand)
+
+⏺ Now installing dependencies (mongoose 8 and express 4 pinned to known-stable
+  majors).
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ npm skipped some packages' install scripts. Checking which ones and whether
+  they matter:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Nothing needs approving. bcrypt loads its prebuilt binary, esbuild runs, and
+  mongodb-memory-server downloads mongod on first use. Typecheck and seed:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Server typecheck and seed are both clean, but the client typecheck fails on
+  two copies of Vite (7 via vitest, 6 in the client). I'm aligning the client on
+  Vite 7 to remove the duplicate. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Typecheck is clean in both workspaces. Running the tests (the first run
+  downloads a mongod binary for mongodb-memory-server):
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now I'll start the server and prove login with curl:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Login works end to end. Next I'll check that the indexes from §2 were actually
+  created in MongoDB, and print the folder tree:
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Only User was imported in index.ts and seed.ts, so the other four collections
+  never got their indexes built. I'm registering every model wherever indexes
+  are synced. · summary
+
+⏺ Update(~/Desktop/datastrike/server/src/index.ts)
+  ⎿  Added 2 lines
+      2  import { loadConfig } from './config.js';
+      3  import { createApp } from './app.js';
+      4  import { ensureStorageDirs } from './storage/paths.js';
+      5 +// Register ALL models so syncIndexes() builds every index from 
+        +ARCHITECTURE §2.                                                
+      6 +import './models/index.js';                                     
+      7 
+      8  async function main() {
+      9    const config = loadConfig();
+
+⏺ Update(~/Desktop/datastrike/server/src/seed.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  import mongoose from 'mongoose';
+      2  import bcrypt from 'bcrypt';
+      3  import { loadConfig } from './config.js';
+      4 -import { User, type Role } from './models/User.js';             
+      4 +import { User, type Role } from './models/index.js';            
+      5 
+      6  // Demo credentials (documented in README; not secrets).
+      7  export const DEMO_PASSWORD = 'Password123!';
+
+⏺ Update(~/Desktop/datastrike/server/test/helpers.ts)
+  ⎿  Added 1 line
+       5  import { MongoMemoryServer } from 'mongodb-memory-server';
+       6  import { createApp } from '../src/app.js';
+       7  import { ensureStorageDirs } from '../src/storage/paths.js';
+       8 +import '../src/models/index.js';                               
+       9 
+      10  export interface TestEnv {
+      11    app: ReturnType<typeof createApp>;
+
+⏺ Stop Task
+  ⎿  npm run start -w server >
+     /private/tmp/claude-501/-Users-abhijeetkrshah-Desktop-datastrike/c1df6
+     eb5-4680-4b9c-bf42-436ca9045e67/scratchpad/server.log 2>&1 · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All indexes now match §2. I'll restart the server on the fixed code and
+  re-check login:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ Step 1 is built and login works with curl. The server is running on :4000, the
+  7 auth tests pass, and both workspaces typecheck clean. I stopped there.
+
+  Doc changes first:
+  - A. The upload rule in CLAUDE.md now reads exactly as you wrote it.
+  - B. Both items are back in the MVP in ARCHITECTURE.md. Conditional state
+    updates mean restore and purge can't both win. The janitor deletes files
+    with no version row that are older than 1 hour. For the purge claim I kept
+    the purging state, but only as a lock value: without it, purge can't
+    atomically win against a restore. The uploading state stays design-only.
+
+  What I verified:
+  - curl:
+    - /api/me with no session returns 401.
+    - A wrong password returns 401.
+    - Bob's login returns 200 and sets an HttpOnly; SameSite=Lax cookie.
+    - /api/me with that cookie returns 200.
+    - Logout returns 204, and /api/me after logout returns 401.
+    - I repeated the login as Alice after restarting the server.
+  - Tests: the 7 tests cover login and logout. They also check that a wrong
+    password and an unknown user get identical 401s, and that a malformed body
+    gets 400. They show the seed is idempotent, a role change shows up on the
+    next /api/me without logging in again, and a deleted user's session
+    gets 401.
+  - Seed: I ran it twice; it upserts the 4 users with Password123!.
+
+  Two problems I hit and fixed:
+  1. Indexes weren't being created. syncIndexes() only builds indexes for models
+     that have been imported. The server, seed and tests only imported User, so
+     the other four collections had no indexes. I registered every model in all
+     three places and checked in MongoDB that every index from §2 now exists,
+     including the partial and TTL ones.
+  2. Vite 7 instead of 6. vitest pulled Vite 7 into the root, which clashed with
+     the client's Vite 6 and broke the client typecheck. I moved the client to
+     Vite 7 so there's a single copy.
+
+  Things to know:
+  - MongoDB runs in Docker. It isn't installed locally, so I started a container
+    named datastride-mongo (mongo:7, port 27017). The README will need docker 
+    start datastride-mongo, or a local MongoDB install.
+  - Skipped install scripts. npm skipped some packages' install scripts (bcrypt,
+    esbuild, mongodb-memory-server). None are needed: bcrypt loads its prebuilt
+    binary, esbuild runs, and the in-memory Mongo used by tests downloads
+    itself on first use.
+  - Login gives no timing hint. The response time doesn't reveal whether a
+    username exists.
+
+  Folder tree (excluding node_modules and ai-history):
+  .env  .env.example  .gitignore  ARCHITECTURE.md  BRIEF.md  CLAUDE.md
+  package.json  package-lock.json
+  client/
+    index.html  package.json  tsconfig.json  vite.config.ts
+    src/  App.tsx  main.tsx
+  server/
+    package.json  tsconfig.json  vitest.config.ts
+    src/
+      app.ts  config.ts  index.ts  seed.ts  types.d.ts
+      authz/.gitkeep        jobs/.gitkeep
+      middleware/  errorHandler.ts  loadUser.ts
+      models/      Document.ts  Group.ts  ShareLink.ts  User.ts  Version.ts  
+  index.ts
+      routes/      auth.ts
+      storage/     paths.ts
+    storage/  objects/  tmp/      (gitignored)
+    test/     auth.test.ts  helpers.ts
+
+  The next step is policy.ts, docRoute and loadDocOr404, with the authz matrix
+  tests. I'll wait for your go-ahead.
+
+✻ Brewed for 4m 51s · done 10:00 AM
+
+❯ Go ahead with build step 2.                                                   
+                                                                                
+  Create server/src/authz/policy.ts exactly per ARCHITECTURE.md §3:             
+  - effectiveLevel(user, doc): owner | max(direct grant, group grants) | none,  
+  then capped by role.                                                          
+  - can(user, action, doc), allowedActions(user, doc), visibleDocsFilter(user). 
+  - Pure functions, no DB calls inside policy.ts.                               
+                                                                                
+  Create:                                                                       
+  - middleware/loadDocOr404.ts: same 404 body for invalid ObjectId / missing    
+  doc / not allowed.                                                            
+  - routes/docRoute.ts: docRoute(router, method, path, action, handler), where  
+  action is a required typed param.                                             
+  - middleware/requireAction.ts for admin routes (manageUsers, manageGroups).   
+                                                                                
+  Tests:                                                                        
+  1. policy.unit.test.ts: table-driven, every role x every action x {owner,     
+  other editor, direct view, direct edit, group view, group edit, view+group    
+  edit, none} x {active, trashed}.                                              
+  2. Specific cases: viewer with edit grant -> view only; editor-owner demoted  
+  to viewer -> view only; admin -> all; trashed doc + grantee -> only           
+  seeTrashStub.                                                                 
+  3. visibleDocsFilter test against mongodb-memory-server: list and count for   
+  each user return exactly the docs can() allows.                               
+  4. Route inventory test (it will grow as routes are added).                   
+                                                                                
+  Before writing code, show me the action x level table you will implement, so  
+  I can check it against ARCHITECTURE.md. Then implement and run npm test.      
+
+⏺ Here is the table I'll implement, for you to check against ARCHITECTURE.md §3
+  and §5 before I write any code. Three points need your call; they're at the
+  bottom.
+
+  Step 1: effective level, then the role cap
+
+  ┌────────┬────────────────────────────────┬────────────────────────────────┐
+  │  Role  │ Raw level (owner > edit > view │         After the cap          │
+  │        │             > none)            │                                │
+  ├────────┼────────────────────────────────┼────────────────────────────────┤
+  │ admin  │ ignored                        │ admin: every document, active  │
+  │        │                                │ or trashed                     │
+  ├────────┼────────────────────────────────┼────────────────────────────────┤
+  │ editor │ owner / max(direct grant, all  │ unchanged                      │
+  │        │ group grants) / none           │                                │
+  ├────────┼────────────────────────────────┼────────────────────────────────┤
+  │ viewer │ same                           │ owner → view, edit → view,     │
+  │        │                                │ view → view, none → none       │
+  └────────┴────────────────────────────────┴────────────────────────────────┘
+
+  Grants only count if their principalId is the user's own id or one of their
+  current groupIds.
+
+  Step 2: action by level, document active
+
+  ┌──────────────────────────┬────────────┬───────────┬──────┬──────┬──────┐
+  │          Action          │   admin    │  owner    │ edit │ view │ none │
+  │                          │            │ (editor)  │      │      │      │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ view, download,          │            │           │      │      │      │
+  │ listVersions,            │ ✓          │ ✓         │ ✓    │ ✓    │ ✗    │
+  │ downloadVersion          │            │           │      │      │      │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ uploadVersion            │ ✓          │ ✓         │ ✓    │ ✗    │ ✗    │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ share                    │ ✓ (view or │ ✓ (view   │ ✗    │ ✗    │ ✗    │
+  │                          │  edit)     │ only)     │      │      │      │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ unshare                  │ ✓          │ ✓         │ ✗    │ ✗    │ ✗    │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ delete                   │ ✓          │ ✓         │ ✗    │ ✗    │ ✗    │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ createLink, listLinks,   │ ✓          │ ✓         │ ✗    │ ✗    │ ✗    │
+  │ revokeLink               │            │           │      │      │      │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ restore, purge           │ ✗ (not     │ ✗         │ ✗    │ ✗    │ ✗    │
+  │                          │ trashed)   │           │      │      │      │
+  ├──────────────────────────┼────────────┼───────────┼──────┼──────┼──────┤
+  │ seeTrashStub             │ ✗          │ ✗         │ ✗    │ ✗    │ ✗    │
+  └──────────────────────────┴────────────┴───────────┴──────┴──────┴──────┘
+
+  Step 3: action by level, document trashed
+
+  ┌────────────────────────────────┬───────┬───────────┬──────┬──────┬──────┐
+  │             Action             │ admin │  owner    │ edit │ view │ none │
+  │                                │       │ (editor)  │      │      │      │
+  ├────────────────────────────────┼───────┼───────────┼──────┼──────┼──────┤
+  │ view, download, listVersions,  │ ✓     │ ✓         │ ✗    │ ✗    │ ✗    │
+  │ downloadVersion                │       │           │      │      │      │
+  ├────────────────────────────────┼───────┼───────────┼──────┼──────┼──────┤
+  │ restore, purge                 │ ✓     │ ✓         │ ✗    │ ✗    │ ✗    │
+  ├────────────────────────────────┼───────┼───────────┼──────┼──────┼──────┤
+  │ listLinks                      │ ✓     │ ✓         │ ✗    │ ✗    │ ✗    │
+  ├────────────────────────────────┼───────┼───────────┼──────┼──────┼──────┤
+  │ seeTrashStub (the row appears  │ ✓     │ ✓         │ ✓    │ ✓    │ ✗    │
+  │ in the list)                   │       │           │      │      │      │
+  ├────────────────────────────────┼───────┼───────────┼──────┼──────┼──────┤
+  │ uploadVersion, share, unshare, │       │           │      │      │      │
+  │  delete, createLink,           │ ✗     │ ✗         │ ✗    │ ✗    │ ✗    │
+  │ revokeLink                     │       │           │      │      │      │
+  └────────────────────────────────┴───────┴───────────┴──────┴──────┴──────┘
+
+  uploading and purging documents: every action is ✗ for every role, admins
+  included.
+
+  Actions that take no document: createDocument is admin and editor. manageUsers
+  and manageGroups are admin only, through requireAction.
+
+  Rules for what may be granted (pure helpers in policy.ts, which the share
+  handler will call):
+  - maxShareLevel(actor, doc): admin → edit; editor-owner → view; anyone else →
+    none.
+  - A direct edit grant to a user whose role is viewer is rejected with 400. A
+    group can be granted edit; viewers in that group are capped to view when
+    access is checked.
+
+  List invariant tested in item 3: a document appears in someone's list exactly
+  when can(view) or can(seeTrashStub) is true for them. Admins and owners see
+  the full row; grantees of a trashed document see only the stub.
+
+  Decisions for you:
+
+  1. What a user gets when they can see the document but may not do the action.
+     Two examples: David has view access and sends DELETE; Bob owns a trashed
+     document and uploads a version (ARCHITECTURE hard case 8 says that should
+     be 409).
+     - (a) Always 404, exactly as you specified. This is simplest, but it
+       contradicts hard case 8 and gives the UI vaguer errors.
+     - (b) (my recommendation) 404 only when the user can't see the document at
+       all. 403 when they can see it but the action isn't allowed. 409 when an
+       owner or admin hits a state conflict such as "restore first". This leaks
+       nothing, since the user can already see the document.
+  2. revokeLink while trashed. I've set it to ✗, following §5's rule that
+     sharing changes are refused while trashed. Allowing it would be safe,
+     because it only removes access, and it would let an owner kill links before
+     restoring. Keep ✗, or allow it?
+  3. unshare by an editor-owner. I've set it so the owner can revoke any grant
+     on their document, including an edit grant an admin added. Is that OK?
+
+  Once you've answered these, I'll implement and run npm test.
+
+✻ Worked for 38s · done 10:02 AM
+
+❯ For your 3 open points: follow ARCHITECTURE.md (§3, §5, Hard cases,           
+  Assumptions) for each one, state which rule you applied, then implement step  
+  2.                                                                            
+                                                                                
+  Also, a bug I found while reviewing step 1: in server/src/models/Document.ts  
+  the pre('validate') hook calls next() but next is never declared as a         
+  parameter. The first Document save will throw "ReferenceError: next is not    
+  defined". Our tests didn't catch it because no test saves a Document yet. Fix 
+  it (make the hook synchronous and drop next()), and add a test that saves a   
+  Document and checks filenameLower is set.                                     
+                                                                                
+  Use exactly these API paths in later steps (the client is being built against 
+  them in parallel):                                                            
+  POST /api/login, POST /api/logout, GET /api/me                                
+  GET /api/docs?q=&type=, POST /api/docs (multipart field "file"), GET          
+  /api/docs/:id                                                                 
+  GET /api/docs/:id/download, GET /api/docs/:id/versions, GET                   
+  /api/docs/:id/versions/:n/download, POST /api/docs/:id/versions               
+  POST /api/docs/:id/grants {principalType, principalId, level}, DELETE         
+  /api/docs/:id/grants/:principalId                                             
+  DELETE /api/docs/:id, POST /api/docs/:id/restore, DELETE /api/docs/:id/purge, 
+  GET /api/trash                                                                
+  POST /api/docs/:id/links {ttl:'15m'|'1h'|'24h'}, GET /api/docs/:id/links,     
+  DELETE /api/docs/:id/links/:linkId                                            
+  GET /api/public/links/:token, GET /api/public/links/:token/content            
+  GET /api/users, PATCH /api/users/:id/role, GET/POST /api/groups, DELETE       
+  /api/groups/:id, POST /api/groups/:id/members {userId}, DELETE                
+  /api/groups/:id/members/:userId                                               
+  Every doc in responses includes allowedActions: string[].                     
+
+⏺ I'll check your step-1 bug report against the file before changing anything:
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ I've settled the three open points from ARCHITECTURE.md: invalid, missing and
+  forbidden documents all return 404, except owners and admins who get 409 for
+  wrong-state actions on trashed documents, and owners can remove any grant. I'm
+  adding the save test next. · summary
+
+⏺ Write(~/Desktop/datastrike/server/src/authz/policy.ts)
+  ⎿  Wrote 218 lines to ~/Desktop/datastrike/server/src/authz/policy.ts
+       1 /**
+       2  * THE authorization module (CLAUDE.md, ARCHITECTURE §3).
+       3  * Every access decision in the app goes through these functions
+         .
+       4  * Pure: no DB calls, no I/O. Callers pass a freshly loaded user
+          and document.
+       5  */
+       6 import type { Types } from 'mongoose';
+       7 import type { Role } from '../models/User.js';
+       8 import type { AccessLevel, DocState } from '../models/Document.j
+     … +211 lines (~7 KB) (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/middleware/loadDocOr404.ts)
+  ⎿  Wrote 63 lines to
+     ~/Desktop/datastrike/server/src/middleware/loadDocOr404.ts
+       1 import type { NextFunction, Request, RequestHandler, Response }
+         from 'express';
+       2 import { DocumentModel } from '../models/Document.js';
+       3 import { can, denialStatus, type DocAction } from '../authz/poli
+         cy.js';
+       4 import { currentUser } from './loadUser.js';
+       5 
+       6 /** One body for invalid id, missing doc and not allowed: ids ca
+         n't be probed by error type. */
+       7 export const NOT_FOUND_BODY = Object.freeze({ error: 'Document n
+     … +57 lines (~2 KB) (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/middleware/requireAction.ts)
+  ⎿  Wrote 14 lines to
+     ~/Desktop/datastrike/server/src/middleware/requireAction.ts
+       1 import type { NextFunction, Request, RequestHandler, Response }
+         from 'express';
+       2 import { canGlobal, type GlobalAction } from '../authz/policy.js
+         ';
+       3 import { currentUser } from './loadUser.js';
+       4 
+       5 /** For non-document routes (users, groups, document creation). 
+         Mount after loadUser. */
+       6 export function requireAction(action: GlobalAction): RequestHand
+         ler {
+     … +8 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/docRoute.ts)
+  ⎿  Wrote 31 lines to ~/Desktop/datastrike/server/src/routes/docRoute.ts
+       1 import type { NextFunction, Request, RequestHandler, Response, R
+         outer } from 'express';
+       2 import type { DocAction } from '../authz/policy.js';
+       3 import { loadUser } from '../middleware/loadUser.js';
+       4 import { loadDocOr404 } from '../middleware/loadDocOr404.js';
+       5 
+       6 type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
+       7 type DocPath = `/docs/:id${'' | `/${string}`}`;
+       8 type AsyncHandler = (req: Request, res: Response, next: NextFunc
+         tion) => unknown;
+     … +23 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/serialize.ts)
+  ⎿  Wrote 44 lines to ~/Desktop/datastrike/server/src/routes/serialize.ts
+       1 import { allowedActions, can, effectiveLevel, type PolicyUser }
+         from '../authz/policy.js';
+       2 import type { DocumentDoc } from '../models/Document.js';
+       3 
+       4 /**
+       5  * Shapes a document for a specific user. Every response include
+         s allowedActions.
+       6  * A trashed doc seen by a plain grantee is reduced to the trash
+          stub (ARCHITECTURE §5).
+       7  */
+     … +37 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/docs.ts)
+  ⎿  Wrote 12 lines to ~/Desktop/datastrike/server/src/routes/docs.ts
+       1 import { Router } from 'express';
+       2 import { docRoute } from './docRoute.js';
+       3 import { currentUser } from '../middleware/loadUser.js';
+       4 import { currentDoc } from '../middleware/loadDocOr404.js';
+       5 import { docToJson } from './serialize.js';
+       6 
+       7 export const docsRouter = Router();
+       8 
+       9 // GET /api/docs/:id — metadata + allowedActions.
+      10 docRoute(docsRouter, 'get', '/docs/:id', 'view', (req, res) => {
+     … +2 lines (ctrl+o to expand)
+
+⏺ Update(~/Desktop/datastrike/server/src/types.d.ts)
+  ⎿  Added 1 line
+      1  import type { Types } from 'mongoose';
+      2  import type { Role } from './models/User.js';
+      3 +import type { DocumentDoc } from './models/Document.js';        
+      4 
+      5  /** Fresh per request: reloaded from MongoDB by loadUser, never 
+         cached in the session. */
+      6  export interface AuthUser {
+
+⏺ Update(~/Desktop/datastrike/server/src/types.d.ts)
+  ⎿  Added 2 lines
+      23    namespace Express {
+      24      interface Request {
+      25        user?: AuthUser;
+      26 +      /** Set only by loadDocOr404, after authorization passed.
+         + */                                                            
+      27 +      doc?: DocumentDoc;                                       
+      28      }
+      29    }
+      30  }
+
+⏺ Update(~/Desktop/datastrike/server/src/app.ts)
+  ⎿  Added 1 line
+      34    );
+      35 
+      36    app.use('/api', authRouter);
+      37 +  app.use('/api', docsRouter);                                 
+      38 
+      39    app.use('/api', (_req, res) => {
+      40      res.status(404).json({ error: 'Not found' });
+⏺ Update(~/Desktop/datastrike/server/src/app.ts)
+  ⎿  Added 1 line
+      1  import express from 'express';
+      2  import session from 'express-session';
+      3  import { authRouter } from './routes/auth.js';
+      4 +import { docsRouter } from './routes/docs.js';                  
+      5  import { errorHandler } from './middleware/errorHandler.js';
+      6 
+      7  export interface AppOptions {
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Typecheck is clean. Now the tests. The unit test has its own literal
+  expectation table, written separately from policy.ts, so a mistake in the
+  policy can't also slip into the expectations:
+
+⏺ Write(~/Desktop/datastrike/server/test/policy.unit.test.ts)
+  ⎿  Wrote 278 lines to
+     ~/Desktop/datastrike/server/test/policy.unit.test.ts
+       1 import { describe, expect, it } from 'vitest';
+       2 import { Types } from 'mongoose';
+       3 import {
+       4   DOC_ACTIONS,
+       5   allowedActions,
+       6   can,
+       7   canGlobal,
+       8   checkGrant,
+       9   denialStatus,
+      10   effectiveLevel,
+     … +268 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/test/visibility.db.test.ts)
+  ⎿  Wrote 181 lines to
+     ~/Desktop/datastrike/server/test/visibility.db.test.ts
+       1 import { afterAll, beforeAll, describe, expect, it } from 'vites
+         t';
+       2 import { Types } from 'mongoose';
+       3 import request from 'supertest';
+       4 import { DocumentModel, Group, User, type DocState } from '../sr
+         c/models/index.js';
+       5 import { isListed, visibleDocsFilter, type PolicyUser } from '..
+         /src/authz/policy.js';
+       6 import { DEMO_PASSWORD, seedUsers } from '../src/seed.js';
+       7 import { startTestEnv, type TestEnv } from './helpers.js';
+     … +174 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Wrote 106 lines to
+     ~/Desktop/datastrike/server/test/routeInventory.test.ts
+      1 import { describe, expect, it } from 'vitest';
+      2 import express, { Router } from 'express';
+      3 import { createApp } from '../src/app.js';
+      4 import { AUTHZ_MARK } from '../src/middleware/loadDocOr404.js';
+      5 
+      6 /**
+      7  * Route inventory: walks the real Express app and fails if any r
+        oute can be
+      8  * reached without the right middleware. Grows automatically as r
+        outes are added.
+     … +98 lines (ctrl+o to expand)
+
+⏺ The client is being built in parallel (the new App.tsx imports
+  react-router-dom and pages that don't exist yet), so I'll leave /client alone
+  and typecheck and test only the server:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ All 739 tests passed on the first run. I'm suspicious of that, so I'll mutate
+  the policy and confirm the tests catch it. I'll make two deliberate bugs, one
+  at a time, then restore the file:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Step 2 is built and npm test passes: 739 tests in 4 files. To check the tests
+  actually catch mistakes, I put two bugs into the policy one at a time. Letting
+  grantees see trashed content made 13 tests fail. Removing the viewer cap made
+  22 fail. With the policy restored, all 739 pass again.
+
+  How the three open points are resolved:
+  1. Refused requests (§3 and Hard case 8). The default is the same 404 for an
+     invalid id, a missing document and a refused action. The one exception: an
+     owner or admin asking for an action that only fits the document's other
+     state gets 409. Examples are uploading to a trashed document ("Restore it
+     first") or restoring an active one. Everyone else gets 404, so David
+     sending DELETE on a document he can only view gets 404.
+  2. revokeLink while trashed is refused (§5: "sharing changes: Refused").
+     Owners and admins get 409.
+  3. unshare by an editor-owner can remove any grant on their document (brief
+     §4.2: "…and take it away again").
+
+  Your step-1 bug report: the pre('validate') hook in Document.ts was already
+  synchronous, with no next. I changed it during step 1 (line 54 has a comment
+  saying so). I still added the test you asked for: it saves a Document and
+  checks that filenameLower is set, and it passes.
+
+  What I built
+  - authz/policy.ts is pure: no database calls.
+    - It contains effectiveLevel, can, allowedActions, visibleDocsFilter,
+      canGlobal, and isListed (which drives the list test).
+    - It also has denialStatus (decides 404 or 409) and the sharing-limit
+      helpers maxShareLevel and checkGrant.
+    - The action table is the one you reviewed.
+  - loadDocOr404 only accepts a 24-character hex id. Mongoose's own id check
+    would also accept any 12-character string, which the tests cover.
+  - docRoute requires the action and types it, then runs loadUser → loadDocOr404
+    → your handlers. It also passes errors from async handlers on to the error
+    handler.
+  - requireAction checks the actions that don't involve a document. It returns
+    403, since these aren't documents and there's nothing to hide.
+  - GET /api/docs/:id is already live. Responses include allowedActions, and
+    only admins and owners see the grants list.
+
+  Tests
+  1. The policy matrix: 672 cases (3 roles × 8 relationships × 2 states × 14
+     actions), checked against a hand-written expectation table that doesn't
+     reuse policy.ts.
+  2. Specific cases: each case you listed, plus: uploading and purging documents
+     are invisible to everyone, a user loses access when removed from a group,
+     404 vs 409, and the sharing limits.
+  3. Against a real database: for each of the 4 users, the list and the count
+     contain exactly the documents can() allows. Adding a type filter never
+     widens the result. Also verified over HTTP:
+     - all four "not found" cases return the identical body;
+     - a viewer in a group with edit access is capped to view;
+     - a grantee of a trashed document gets 404 when requesting it directly;
+     - a role change and a group removal take effect on the very next request.
+  4. Route inventory: it walks the real app and fails if a /docs/:id route skips
+     loadUser or loadDocOr404, or if any other non-public route skips loadUser.
+     It also tests itself: it catches a route registered without docRoute.
+
+  The client is now being built against your API list, and its new App.tsx
+  imports react-router-dom and pages that don't exist yet. I didn't touch
+  /client, so its typecheck will fail until that work lands.
+
+  Next is step 3: upload, versions and download on the paths you listed.
+
+✻ Churned for 4m 15s · done 10:11 AM
+
+⏺ Background command "Restart the API server in the background" failed with exit
+  code 137
+
+⏺ The API server I started in the background during step 1 has stopped. Exit
+  code 137 means it was killed from outside (SIGKILL); it didn't crash. It was
+  running step-1 code anyway, so the step-2 results aren't affected: all 739
+  tests use their own in-memory MongoDB.
+
+  I haven't restarted it. Start it with npm run dev, or tell me and I'll restart
+  it. I'm still waiting for your go-ahead on step 3.
+
+✻ Churned for 4s · done 10:26 AM
+
+❯ Go ahead. First stop the background server shell you started (I run the       
+  server myself). Then build steps 3 AND 4 together, using docRoute and the     
+  agreed API contract (the client already calls these). Don't stop between      
+  them.                                                                         
+                                                                                
+  STEP 3 - documents:                                                           
+  - GET /api/docs?q=&type=: visibleDocsFilter, escaped regex on filenameLower.  
+  Items: _id, filename, type, size, ownerId, ownerName, createdAt, updatedAt,   
+  state, deletedBy, deletedAt, allowedActions. Trashed docs seen by a grantee   
+  are reduced to a stub.                                                        
+  - POST /api/docs (multer "file"): tmp + 5MB limit, PDF magic "%PDF-", TXT/CSV 
+  must be UTF-8 with no NUL bytes; clear 400/413 errors; then $inc versionSeq   
+  -> rename -> insert version; delete tmp on failure. Viewer -> 403.            
+  - GET /api/docs/:id, /download, /versions, /versions/:n/download. POST        
+  /api/docs/:id/versions: same pipeline, type must match, current updated only  
+  if the number is higher.                                                      
+  - POST /api/docs/:id/grants and DELETE /api/docs/:id/grants/:principalId,     
+  with the role caps.                                                           
+  - GET /api/users (any signed-in user). Admin only: PATCH /api/users/:id/role, 
+  GET/POST /api/groups, DELETE /api/groups/:id, POST /api/groups/:id/members    
+  {userId}, DELETE /api/groups/:id/members/:userId.                             
+  - /api/me returns {_id, username, displayName, role}.                         
+                                                                                
+  STEP 4 - trash + links:                                                       
+  - DELETE /api/docs/:id: conditional active->trashed (set deletedAt,           
+  deletedBy, purgeAt = now + 7d). POST /restore: trashed->active. DELETE        
+  /purge: trashed->purging, unlink files, then delete versions, links and the   
+  doc. GET /api/trash for owner/admin.                                          
+  - jobs/janitor.ts with an injectable clock, run hourly from index.ts (not in  
+  tests): purge expired trash, resume docs stuck in purging, delete orphan      
+  files older than 1h.                                                          
+  - POST /api/docs/:id/links {ttl:'15m'|'1h'|'24h'} -> {url:'/s/<token>',       
+  expiresAt}, storing only the sha256 hash. GET links (active), DELETE          
+  /links/:linkId (revoke).                                                      
+  - GET /api/public/links/:token -> {filename, type, size, expiresInSeconds}    
+  and /content (inline, no-store, nosniff). loadLinkOr410: not revoked, not     
+  expired, doc active, creator can still createLink. Any failure -> 410.        
+                                                                                
+  TESTS (keep them focused):                                                    
+  - bad type, 6MB file, viewer upload 403                                       
+  - 2 concurrent version uploads: distinct numbers, files exist, no orphans     
+  - role change on the next request with the same cookie                        
+  - group removal -> 404                                                        
+  - Charlie guessing Bob's id -> 404                                            
+  - trashed doc: grantee sees the stub but download is 404; restore keeps       
+  grants + versions                                                             
+  - janitor purges after 7 days and the files are gone                          
+  - link: OK -> 410 after expiry -> 410 after revoke -> 410 after the creator   
+  is demoted                                                                    
+  - a token can't reach other docs                                              
+                                                                                
+  Finally, in ARCHITECTURE.md add a note at the top of §7: "MVP implements temp 
+  -> validate -> $inc -> rename -> insert row; pending rows are designed        
+  only." Run npm test and give me a short summary.                              
+
+⏺ The step-1 server task is already gone; that was the exit-137 notification.
+  I'll check that nothing of mine is still running, and read the client code to
+  see exactly what shapes it expects:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The server on :4000 is a tsx watch process, which comes from npm run dev, so
+  it's yours. Mine used tsx src/index.ts and has already exited. I'll leave
+  yours running. Now the client's API layer:
+
+  Searched for 1 pattern, read 1 file, ran 1 shell command (ctrl+o to expand)
+
+⏺ The client accepts either response shape, but I'll match the contract exactly
+  (_id, bare /api/me, memberIds, principalName). Next I'm checking multer's
+  filename encoding before writing the upload code. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Multer 2 supports defParamCharset: 'utf8', so I'll use it. Writing the code
+  now, starting with the two new list filters in policy.ts (pure, like the
+  rest):
+
+⏺ Update(~/Desktop/datastrike/server/src/authz/policy.ts)
+  ⎿  Added 23 lines
+      216      $or: [{ ownerId: user._id }, { 'grants.principalId': { $in
+           : [user._id, ...user.groupIds] } }],
+      217    };
+      218  }
+      219 +                                                              
+      220 +/**                                                           
+      221 + * Main document list (GET /api/docs): visible docs, MINUS tra
+          +shed docs whose content this user                             
+      222 + * may see — those live in the Trash view instead (ARCHITECTUR
+          +E Assumptions).                                               
+      223 + * Net effect: active docs + trash stubs for plain grantees.  
+      224 + */                                                           
+      225 +export function mainListFilter(user: PolicyUser): Record<strin
+          +g, unknown> {                                                 
+      226 +  if (user.role === 'admin') return { state: 'active' };      
+      227 +  if (user.role === 'viewer') return visibleDocsFilter(user); 
+          +// a viewer never sees trashed content                        
+      228 +  return {                                                    
+      229 +    $and: [                                                   
+      230 +      visibleDocsFilter(user),                                
+      231 +      { $or: [{ state: 'active' }, { state: 'trashed', ownerId
+          +: { $ne: user._id } }] },                                     
+      232 +    ],                                                        
+      233 +  };                                                          
+      234 +}                                                             
+      235 +                                                              
+      236 +/** Trash view (GET /api/trash): trashed docs whose content th
+          +is user may see (owner/admin). null = none. */                
+      237 +export function trashListFilter(user: PolicyUser): Record<stri
+          +ng, unknown> | null {                                         
+      238 +  if (user.role === 'admin') return { state: 'trashed' };     
+      239 +  if (user.role === 'editor') return { state: 'trashed', owner
+          +Id: user._id };                                               
+      240 +  return null;                                                
+      241 +}                                                             
+
+⏺ Write(~/Desktop/datastrike/server/src/storage/paths.ts)
+  ⎿  Added 21 lines
+      15    await fs.mkdir(p.tmp, { recursive: true });
+      16    await fs.mkdir(p.objects, { recursive: true });
+      17  }
+      18 +                                                               
+      19 +/** Relative key stored in versions.storageKey. Built only from
+         + server-generated ids. */                                      
+      20 +export function storageKeyFor(docId: string, versionId: string)
+         +: string {                                                     
+      21 +  return `objects/${docId}/${versionId}`;                      
+      22 +}                                                              
+      23 +                                                               
+      24 +/** Absolute path for a storage key; refuses anything that esca
+         +pes STORAGE_DIR. */                                            
+      25 +export function absolutePath(storageDir: string, storageKey: st
+         +ring): string {                                                
+      26 +  const abs = path.resolve(storageDir, storageKey);            
+      27 +  if (!abs.startsWith(path.resolve(storageDir) + path.sep)) thr
+         +ow new Error('Invalid storage key');                           
+      28 +  return abs;                                                  
+      29 +}                                                              
+      30 +                                                               
+      31 +export function docDir(storageDir: string, docId: string): stri
+         +ng {                                                           
+      32 +  return path.join(storagePaths(storageDir).objects, docId);   
+      33 +}                                                              
+      34 +                                                               
+      35 +export async function unlinkQuiet(p: string | undefined): Promi
+         +se<void> {                                                     
+      36 +  if (!p) return;                                              
+      37 +  await fs.rm(p, { force: true }).catch(() => undefined);      
+      38 +}                                                              
+
+⏺ Write(~/Desktop/datastrike/server/src/storage/upload.ts)
+  ⎿  Wrote 117 lines to ~/Desktop/datastrike/server/src/storage/upload.ts
+      1 import crypto from 'node:crypto';
+      2 import fs from 'node:fs/promises';
+      3 import path from 'node:path';
+      4 import type { NextFunction, Request, Response } from 'express';
+      5 import multer from 'multer';
+      6 import type { DocType } from '../models/Document.js';
+      7 import { storagePaths, unlinkQuiet } from './paths.js';
+      8 
+      9 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+     … +108 lines (ctrl+o to expand)
+
+⏺ Now the services: creating a document, adding a version, and purging:
+
+⏺ Write(~/Desktop/datastrike/server/src/services/documents.ts)
+  ⎿  Wrote 116 lines to
+     ~/Desktop/datastrike/server/src/services/documents.ts
+       1 import fs from 'node:fs/promises';
+       2 import path from 'node:path';
+       3 import { Types } from 'mongoose';
+       4 import { DocumentModel, ShareLink, Version } from '../models/ind
+         ex.js';
+       5 import { absolutePath, docDir, storageKeyFor, unlinkQuiet } from
+          '../storage/paths.js';
+       6 import type { ValidatedFile } from '../storage/upload.js';
+       7 
+       8 export class StateConflictError extends Error {}
+     … +108 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/services/names.ts)
+  ⎿  Wrote 26 lines to ~/Desktop/datastrike/server/src/services/names.ts
+       1 import type { Types } from 'mongoose';
+       2 import { Group, User } from '../models/index.js';
+       3 
+       4 export type NameMap = Map<string, string>;
+       5 
+       6 /** One lookup for every user/group id a response needs to displ
+         ay by name. */
+       7 export async function resolveNames(ids: (Types.ObjectId | null |
+          undefined)[]): Promise<NameMap> {
+       8   const unique = [...new Set(ids.filter((x): x is Types.ObjectId
+     … +19 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/serialize.ts)
+  ⎿  Added 11 lines, removed 7 lines
+       1  import { allowedActions, can, effectiveLevel, type PolicyUser }
+           from '../authz/policy.js';
+       2  import type { DocumentDoc } from '../models/Document.js';
+       3 +import type { NameMap } from '../services/names.js';           
+       4 
+       5  /**
+       6   * Shapes a document for a specific user. Every response includ
+          es allowedActions.
+       7   * A trashed doc seen by a plain grantee is reduced to the tras
+          h stub (ARCHITECTURE §5).
+       8   */
+       8 -export function docToJson(doc: DocumentDoc, user: PolicyUser) {
+       9 -  const actions = allowedActions(user, doc);                   
+       9 +export function docToJson(doc: DocumentDoc, user: PolicyUser, n
+         +ames: NameMap = new Map()) {                                   
+      10 +  const name = (id: unknown) => (id ? names.get(String(id)) : u
+         +ndefined);                                                     
+      11    const base = {
+      11 -    id: doc._id.toString(),                                    
+      12 +    _id: doc._id.toString(),                                   
+      13      filename: doc.filename,
+      14      type: doc.type,
+      15      state: doc.state,
+      15 -    deletedAt: doc.deletedAt ?? null,                          
+      16 -    deletedBy: doc.deletedBy ? doc.deletedBy.toString() : null,
+      17 -    allowedActions: actions,                                   
+      16 +    deletedAt: doc.deletedAt ?? undefined,                     
+      17 +    deletedBy: doc.deletedBy ? doc.deletedBy.toString() : undef
+         +ined,                                                          
+      18 +    deletedByName: name(doc.deletedBy),                        
+      19 +    allowedActions: allowedActions(user, doc),                 
+      20    };
+      21 
+      22    if (!can(user, 'view', doc)) {
+     ...
+      28      ...base,
+      29      stub: false as const,
+      30      ownerId: doc.ownerId.toString(),
+      31 +    ownerName: name(doc.ownerId),                              
+      32      size: doc.current?.size ?? 0,
+      33      currentVersion: doc.current?.number ?? 0,
+      34      createdAt: doc.createdAt,
+      35      updatedAt: doc.updatedAt,
+      33 -    purgeAt: doc.purgeAt ?? null,                              
+      36 +    purgeAt: doc.purgeAt ?? undefined,                         
+      37      // Only people who manage the document see who it is shared
+           with.
+      38      grants:
+      39        level === 'admin' || level === 'owner'
+      40          ? doc.grants.map((g) => ({
+      41              principalType: g.principalType,
+      42              principalId: g.principalId.toString(),
+      43 +            principalName: name(g.principalId),                
+      44              level: g.level,
+      45            }))
+      46          : undefined,
+⏺ Write(~/Desktop/datastrike/server/src/routes/asyncHandler.ts)
+  ⎿  Wrote 16 lines to
+     ~/Desktop/datastrike/server/src/routes/asyncHandler.ts
+       1 import type { NextFunction, Request, RequestHandler, Response }
+         from 'express';
+       2 
+       3 export type AsyncHandler = (req: Request, res: Response, next: N
+         extFunction) => unknown;
+       4 
+       5 /** Express 4 doesn't catch rejected promises; forward them to t
+         he error handler. */
+       6 export function asyncHandler(h: AsyncHandler): RequestHandler {
+       7   return (req, res, next) => {
+     … +9 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/docRoute.ts)
+  ⎿  Added 3 lines, removed 10 lines
+       1 -import type { NextFunction, Request, RequestHandler, Response, 
+         -Router } from 'express';                                       
+       1 +import type { Router } from 'express';                         
+       2  import type { DocAction } from '../authz/policy.js';
+       3  import { loadUser } from '../middleware/loadUser.js';
+       4  import { loadDocOr404 } from '../middleware/loadDocOr404.js';
+       5 +import { asyncHandler, type AsyncHandler } from './asyncHandler
+         +.js';                                                          
+       6 
+       7  type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
+       8  type DocPath = `/docs/:id${'' | `/${string}`}`;
+       8 -type AsyncHandler = (req: Request, res: Response, next: NextFun
+         -ction) => unknown;                                             
+       9 
+      10 -/** Express 4 doesn't catch rejected promises; forward them to 
+         -the error handler. */                                          
+      11 -function wrap(h: AsyncHandler): RequestHandler {               
+      12 -  return (req, res, next) => {                                 
+      13 -    Promise.resolve(h(req, res, next)).catch(next);            
+      14 -  };                                                           
+      15 -}                                                              
+      16 -                                                               
+      10  /**
+      11   * The ONLY way to register a /docs/:id route. Always inserts
+      12   * loadUser -> loadDocOr404(action) before the handlers, so a r
+          oute cannot skip authz.
+     ...
+      20    action: DocAction,
+      21    ...handlers: [AsyncHandler, ...AsyncHandler[]]
+      22  ): void {
+      30 -  router[method](path, loadUser, loadDocOr404(action), ...handl
+         -ers.map(wrap));                                                
+      23 +  router[method](path, loadUser, loadDocOr404(action), ...handl
+         +ers.map(asyncHandler));                                        
+      24  }
+
+⏺ Write(~/Desktop/datastrike/server/src/storage/send.ts)
+  ⎿  Wrote 47 lines to ~/Desktop/datastrike/server/src/storage/send.ts
+       1 import fs from 'node:fs';
+       2 import type { Response } from 'express';
+       3 import type { DocType } from '../models/Document.js';
+       4 import { absolutePath } from './paths.js';
+       5 
+       6 const CONTENT_TYPES: Record<DocType, string> = {
+       7   pdf: 'application/pdf',
+       8   csv: 'text/csv; charset=utf-8',
+       9   txt: 'text/plain; charset=utf-8',
+      10 };
+     … +37 lines (ctrl+o to expand)
+
+⏺ Now the documents router, which covers every /api/docs route, trash and links:
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/docs.ts)
+  ⎿  Added 384 lines, removed 8 lines
+        1 -import { Router } from 'express';                             
+        2 -import { docRoute } from './docRoute.js';                     
+        3 -import { currentUser } from '../middleware/loadUser.js';      
+        1 +import crypto from 'node:crypto';                             
+        2 +import { Router, type Request, type Response } from 'express';
+        3 +import { Types } from 'mongoose';                             
+        4 +import { DOC_TYPES, DocumentModel, Group, ShareLink, User, Ver
+          +sion, type DocType } from '../models/index.js';               
+        5 +import {                                                      
+        6 +  can,                                                        
+        7 +  checkGrant,                                                 
+        8 +  denialStatus,                                               
+        9 +  mainListFilter,                                             
+       10 +  trashListFilter,                                            
+       11 +  type GrantTarget,                                           
+       12 +  type PolicyUser,                                            
+       13 +} from '../authz/policy.js';                                  
+       14 +import { currentUser, loadUser } from '../middleware/loadUser.
+          +js';                                                          
+       15  import { currentDoc } from '../middleware/loadDocOr404.js';
+       16 +import { requireAction } from '../middleware/requireAction.js'
+          +;                                                             
+       17 +import { docRoute } from './docRoute.js';                     
+       18 +import { asyncHandler, escapeRegex, OBJECT_ID_RE } from './asy
+          +ncHandler.js';                                                
+       19  import { docToJson } from './serialize.js';
+       20 +import { docNameIds, resolveNames } from '../services/names.js
+          +';                                                            
+       21 +import { addVersion, claimPurge, createDocument, finishPurge, 
+          +StateConflictError } from '../services/documents.js';         
+       22 +import { discardTmp, receiveFile, UploadError, validateUpload 
+          +} from '../storage/upload.js';                                
+       23 +import { sendStoredFile } from '../storage/send.js';          
+       24 
+        7 -export const docsRouter = Router();                           
+       25 +export const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;    
+       26 +export const LINK_TTLS = { '15m': 15 * 60_000, '1h': 60 * 60_0
+          +00, '24h': 24 * 60 * 60_000 } as const;                       
+       27 
+        9 -// GET /api/docs/:id — metadata + allowedActions.             
+       10 -docRoute(docsRouter, 'get', '/docs/:id', 'view', (req, res) =>
+          - {                                                            
+       11 -  res.json({ doc: docToJson(currentDoc(req), currentUser(req))
+          - });                                                          
+       12 -});                                                           
+       28 +type LeanDoc = NonNullable<Awaited<ReturnType<typeof loadFresh
+          +>>>;                                                          
+       29 +                                                              
+       30 +function loadFresh(id: Types.ObjectId) {                      
+       31 +  return DocumentModel.findById(id).lean();                   
+       32 +}                                                             
+       33 +                                                              
+       34 +async function docResponse(doc: LeanDoc, user: PolicyUser) {  
+       35 +  return docToJson(doc, user, await resolveNames(docNameIds(do
+          +c)));                                                         
+       36 +}                                                             
+       37 +                                                              
+       38 +function sendUploadError(res: Response, err: unknown): boolean
+          + {                                                            
+       39 +  if (err instanceof UploadError) {                           
+       40 +    res.status(err.status).json({ error: err.message });      
+       41 +    return true;                                              
+       42 +  }                                                           
+       43 +  if (err instanceof StateConflictError) {                    
+       44 +    res.status(409).json({ error: err.message });             
+       45 +    return true;                                              
+       46 +  }                                                           
+       47 +  return false;                                               
+       48 +}                                                             
+       49 +                                                              
+       50 +/** Re-check against a freshly loaded user after a (possibly s
+          +low) upload, before committing. */                            
+       51 +async function reloadPolicyUser(id: Types.ObjectId): Promise<P
+          +olicyUser | null> {                                           
+       52 +  const u = await User.findById(id).select({ role: 1, groupIds
+          +: 1 }).lean();                                                
+       53 +  return u ? { _id: u._id, role: u.role, groupIds: u.groupIds 
+          +} : null;                                                     
+       54 +}                                                             
+       55 +                                                              
+       56 +export function createDocsRouter(opts: { storageDir: string })
+          + {                                                            
+       57 +  const { storageDir } = opts;                                
+       58 +  const router = Router();                                    
+       59 +                                                              
+       60 +  // ---------- List & search ----------                      
+       61 +  router.get(                                                 
+       62 +    '/docs',                                                  
+       63 +    loadUser,                                                 
+       64 +    asyncHandler(async (req, res) => {                        
+       65 +      const user = currentUser(req);                          
+       66 +      const q = typeof req.query.q === 'string' ? req.query.q.
+          +trim().slice(0, 200) : '';                                    
+       67 +      const type = typeof req.query.type === 'string' ? req.qu
+          +ery.type : '';                                                
+       68 +      if (type && !DOC_TYPES.includes(type as DocType)) {     
+       69 +        res.status(400).json({ error: 'Type must be pdf, csv o
+          +r txt.' });                                                   
+       70 +        return;                                               
+       71 +      }                                                       
+       72 +      // Only ever AND extra conditions onto the policy filter
+          +.                                                             
+       73 +      const conditions: Record<string, unknown>[] = [mainListF
+          +ilter(user)];                                                 
+       74 +      if (q) conditions.push({ filenameLower: { $regex: escape
+          +Regex(q.toLowerCase()) } });                                  
+       75 +      if (type) conditions.push({ type });                    
+       76 +      const filter = { $and: conditions };                    
+       77 +                                                              
+       78 +      const [docs, total] = await Promise.all([               
+       79 +        DocumentModel.find(filter).sort({ updatedAt: -1 }).lim
+          +it(200).lean(),                                               
+       80 +        DocumentModel.countDocuments(filter),                 
+       81 +      ]);                                                     
+       82 +      const names = await resolveNames(docs.flatMap(docNameIds
+          +));                                                           
+       83 +      res.json({ items: docs.map((d) => docToJson(d, user, nam
+          +es)), total });                                               
+       84 +    }),                                                       
+       85 +  );                                                          
+       86 +                                                              
+       87 +  router.get(                                                 
+       88 +    '/trash',                                                 
+       89 +    loadUser,                                                 
+       90 +    asyncHandler(async (req, res) => {                        
+       91 +      const user = currentUser(req);                          
+       92 +      const filter = trashListFilter(user);                   
+       93 +      const docs = filter ? await DocumentModel.find(filter).s
+          +ort({ deletedAt: -1 }).limit(200).lean() : [];                
+       94 +      const names = await resolveNames(docs.flatMap(docNameIds
+          +));                                                           
+       95 +      res.json({ items: docs.map((d) => docToJson(d, user, nam
+          +es)), total: docs.length });                                  
+       96 +    }),                                                       
+       97 +  );                                                          
+       98 +                                                              
+       99 +  // ---------- Create ----------                             
+      100 +  router.post(                                                
+      101 +    '/docs',                                                  
+      102 +    loadUser,                                                 
+      103 +    requireAction('createDocument'),                          
+      104 +    receiveFile(storageDir),                                  
+      105 +    asyncHandler(async (req, res) => {                        
+      106 +      const user = currentUser(req);                          
+      107 +      try {                                                   
+      108 +        const file = await validateUpload(req.file!);         
+      109 +        const fresh = await reloadPolicyUser(user._id);       
+      110 +        if (!fresh || fresh.role === 'viewer') {              
+      111 +          res.status(403).json({ error: 'You do not have permi
+          +ssion to do this' });                                         
+      112 +          return;                                             
+      113 +        }                                                     
+      114 +        const doc = await createDocument(storageDir, user._id,
+          + file);                                                       
+      115 +        res.status(201).json({ doc: await docResponse(doc, fre
+          +sh) });                                                       
+      116 +      } catch (err) {                                         
+      117 +        if (!sendUploadError(res, err)) throw err;            
+      118 +      } finally {                                             
+      119 +        await discardTmp(req);                                
+      120 +      }                                                       
+      121 +    }),                                                       
+      122 +  );                                                          
+      123 +                                                              
+      124 +  // ---------- Read ----------                               
+      125 +  docRoute(router, 'get', '/docs/:id', 'view', async (req, res
+          +) => {                                                        
+      126 +    res.json({ doc: await docResponse(currentDoc(req), current
+          +User(req)) });                                                
+      127 +  });                                                         
+      128 +                                                              
+      129 +  docRoute(router, 'get', '/docs/:id/download', 'download', as
+          +ync (req, res) => {                                           
+      130 +    const doc = currentDoc(req);                              
+      131 +    const v = doc.current                                     
+      132 +      ? await Version.findOne({ _id: doc.current.versionId, do
+          +cId: doc._id, status: 'committed' }).lean()                   
+      133 +      : null;                                                 
+      134 +    if (!v) {                                                 
+      135 +      res.status(404).json({ error: 'File not found' });      
+      136 +      return;                                                 
+      137 +    }                                                         
+      138 +    await sendStoredFile(res, {                               
+      139 +      storageDir,                                             
+      140 +      storageKey: v.storageKey,                               
+      141 +      type: doc.type,                                         
+      142 +      filename: doc.filename,                                 
+      143 +      disposition: 'attachment',                              
+      144 +    });                                                       
+      145 +  });                                                         
+      146 +                                                              
+      147 +  docRoute(router, 'get', '/docs/:id/versions', 'listVersions'
+          +, async (req, res) => {                                       
+      148 +    const doc = currentDoc(req);                              
+      149 +    const versions = await Version.find({ docId: doc._id, stat
+          +us: 'committed' }).sort({ number: -1 }).lean();               
+      150 +    const names = await resolveNames(versions.map((v) => v.upl
+          +oadedBy));                                                    
+      151 +    res.json({                                                
+      152 +      items: versions.map((v) => ({                           
+      153 +        number: v.number,                                     
+      154 +        size: v.size,                                         
+      155 +        uploadedBy: String(v.uploadedBy),                     
+      156 +        uploadedByName: names.get(String(v.uploadedBy)),      
+      157 +        createdAt: v.createdAt,                               
+      158 +        current: doc.current?.number === v.number,            
+      159 +      })),                                                    
+      160 +    });                                                       
+      161 +  });                                                         
+      162 +                                                              
+      163 +  docRoute(router, 'get', '/docs/:id/versions/:n/download', 'd
+          +ownloadVersion', async (req, res) => {                        
+      164 +    const doc = currentDoc(req);                              
+      165 +    const n = /^\d{1,9}$/.test(req.params.n ?? '') ? Number(re
+          +q.params.n) : NaN;                                            
+      166 +    const v = Number.isFinite(n)                              
+      167 +      ? await Version.findOne({ docId: doc._id, number: n, sta
+          +tus: 'committed' }).lean()                                    
+      168 +      : null;                                                 
+      169 +    if (!v) {                                                 
+      170 +      res.status(404).json({ error: 'Version not found' });   
+      171 +      return;                                                 
+      172 +    }                                                         
+      173 +    await sendStoredFile(res, {                               
+      174 +      storageDir,                                             
+      175 +      storageKey: v.storageKey,                               
+      176 +      type: doc.type,                                         
+      177 +      filename: doc.filename,                                 
+      178 +      disposition: 'attachment',                              
+      179 +    });                                                       
+      180 +  });                                                         
+      181 +                                                              
+      182 +  // ---------- New version ----------                        
+      183 +  docRoute(router, 'post', '/docs/:id/versions', 'uploadVersio
+          +n', receiveFile(storageDir), async (req, res) => {            
+      184 +    const doc = currentDoc(req);                              
+      185 +    const user = currentUser(req);                            
+      186 +    try {                                                     
+      187 +      const file = await validateUpload(req.file!);           
+      188 +      if (file.type !== doc.type) {                           
+      189 +        res.status(400).json({ error: `A new version must be a
+          + ${doc.type.toUpperCase()} file, like the original.` });      
+      190 +        return;                                               
+      191 +      }                                                       
+      192 +      // Authorization may have changed while the file was upl
+          +oading: re-check before committing.                           
+      193 +      const [freshUser, freshDoc] = await Promise.all([reloadP
+          +olicyUser(user._id), loadFresh(doc._id)]);                    
+      194 +      if (!freshUser || !freshDoc || !can(freshUser, 'uploadVe
+          +rsion', freshDoc)) {                                          
+      195 +        const status = freshUser && freshDoc ? denialStatus(fr
+          +eshUser, 'uploadVersion', freshDoc) : 404;                    
+      196 +        res.status(status).json({ error: status === 409 ? 'Thi
+          +s document is in the trash. Restore it first.' : 'Document not
+          + found' });                                                   
+      197 +        return;                                               
+      198 +      }                                                       
+      199 +      const { number } = await addVersion(storageDir, doc._id,
+          + user._id, file);                                             
+      200 +      const updated = await loadFresh(doc._id);               
+      201 +      res.status(201).json({ version: { number }, doc: updated
+          + ? await docResponse(updated, freshUser) : undefined });      
+      202 +    } catch (err) {                                           
+      203 +      if (!sendUploadError(res, err)) throw err;              
+      204 +    } finally {                                               
+      205 +      await discardTmp(req);                                  
+      206 +    }                                                         
+      207 +  });                                                         
+      208 +                                                              
+      209 +  // ---------- Sharing ----------                            
+      210 +  docRoute(router, 'post', '/docs/:id/grants', 'share', async 
+          +(req, res) => {                                               
+      211 +    const doc = currentDoc(req);                              
+      212 +    const user = currentUser(req);                            
+      213 +    const { principalType, principalId, level } = (req.body ??
+          + {}) as Record<string, unknown>;                              
+      214 +    if (                                                      
+      215 +      (principalType !== 'user' && principalType !== 'group') 
+          +||                                                            
+      216 +      typeof principalId !== 'string' ||                      
+      217 +      !OBJECT_ID_RE.test(principalId) ||                      
+      218 +      (level !== 'view' && level !== 'edit')                  
+      219 +    ) {                                                       
+      220 +      res.status(400).json({ error: 'principalType (user|group
+          +), principalId and level (view|edit) are required.' });       
+      221 +      return;                                                 
+      222 +    }                                                         
+      223 +    const pid = new Types.ObjectId(principalId);              
+      224 +                                                              
+      225 +    let target: GrantTarget;                                  
+      226 +    if (principalType === 'user') {                           
+      227 +      const u = await User.findById(pid).select({ role: 1 }).l
+          +ean();                                                        
+      228 +      if (!u) {                                               
+      229 +        res.status(400).json({ error: 'That user does not exis
+          +t.' });                                                       
+      230 +        return;                                               
+      231 +      }                                                       
+      232 +      if (String(u._id) === String(doc.ownerId)) {            
+      233 +        res.status(400).json({ error: 'The owner already has f
+          +ull access.' });                                              
+      234 +        return;                                               
+      235 +      }                                                       
+      236 +      target = { principalType: 'user', role: u.role };       
+      237 +    } else {                                                  
+      238 +      if (!(await Group.exists({ _id: pid }))) {              
+      239 +        res.status(400).json({ error: 'That group does not exi
+          +st.' });                                                      
+      240 +        return;                                               
+      241 +      }                                                       
+      242 +      target = { principalType: 'group' };                    
+      243 +    }                                                         
+      244 +                                                              
+      245 +    const check = checkGrant(user, doc, level, target);       
+      246 +    if (!check.ok) {                                          
+      247 +      res.status(400).json({ error: check.reason });          
+      248 +      return;                                                 
+      249 +    }                                                         
+      250 +                                                              
+      251 +    // Upsert atomically: update the existing grant in place, 
+          +otherwise push a new one.                                     
+      252 +    const grantFields = { level, grantedBy: user._id, grantedA
+          +t: new Date() };                                              
+      253 +    const updated = await DocumentModel.updateOne(            
+      254 +      { _id: doc._id, state: 'active', 'grants.principalId': p
+          +id },                                                         
+      255 +      { $set: { 'grants.$.level': level, 'grants.$.grantedBy':
+          + user._id, 'grants.$.grantedAt': grantFields.grantedAt } },   
+      256 +    );                                                        
+      257 +    if (updated.matchedCount === 0) {                         
+      258 +      const pushed = await DocumentModel.updateOne(           
+      259 +        { _id: doc._id, state: 'active', 'grants.principalId':
+          + { $ne: pid } },                                              
+      260 +        { $push: { grants: { principalType, principalId: pid, 
+          +...grantFields } } },                                         
+      261 +      );                                                      
+      262 +      if (pushed.matchedCount === 0) {                        
+      263 +        res.status(409).json({ error: 'The document changed. P
+          +lease try again.' });                                         
+      264 +        return;                                               
+      265 +      }                                                       
+      266 +    }                                                         
+      267 +    const fresh = await loadFresh(doc._id);                   
+      268 +    res.status(201).json({ doc: fresh ? await docResponse(fres
+          +h, user) : undefined });                                      
+      269 +  });                                                         
+      270 +                                                              
+      271 +  docRoute(router, 'delete', '/docs/:id/grants/:principalId', 
+          +'unshare', async (req, res) => {                              
+      272 +    const doc = currentDoc(req);                              
+      273 +    const pidRaw = req.params.principalId ?? '';              
+      274 +    if (!OBJECT_ID_RE.test(pidRaw)) {                         
+      275 +      res.status(404).json({ error: 'Grant not found' });     
+      276 +      return;                                                 
+      277 +    }                                                         
+      278 +    const result = await DocumentModel.updateOne(             
+      279 +      { _id: doc._id, state: 'active', 'grants.principalId': n
+          +ew Types.ObjectId(pidRaw) },                                  
+      280 +      { $pull: { grants: { principalId: new Types.ObjectId(pid
+          +Raw) } } },                                                   
+      281 +    );                                                        
+      282 +    if (result.modifiedCount === 0) {                         
+      283 +      res.status(404).json({ error: 'Grant not found' });     
+      284 +      return;                                                 
+      285 +    }                                                         
+      286 +    const fresh = await loadFresh(doc._id);                   
+      287 +    res.json({ doc: fresh ? await docResponse(fresh, currentUs
+          +er(req)) : undefined });                                      
+      288 +  });                                                         
+      289 +                                                              
+      290 +  // ---------- Trash lifecycle (conditional state transitions
+          +) ----------                                                  
+      291 +  docRoute(router, 'delete', '/docs/:id', 'delete', async (req
+          +, res) => {                                                   
+      292 +    const doc = currentDoc(req);                              
+      293 +    const user = currentUser(req);                            
+      294 +    const now = new Date();                                   
+      295 +    const updated = await DocumentModel.findOneAndUpdate(     
+      296 +      { _id: doc._id, state: 'active' },                      
+      297 +      { $set: { state: 'trashed', deletedAt: now, deletedBy: u
+          +ser._id, purgeAt: new Date(now.getTime() + TRASH_RETENTION_MS)
+          + } },                                                         
+      298 +      { new: true },                                          
+      299 +    ).lean();                                                 
+      300 +    if (!updated) {                                           
+      301 +      res.status(409).json({ error: 'This document is not acti
+          +ve any more.' });                                             
+      302 +      return;                                                 
+      303 +    }                                                         
+      304 +    res.json({ doc: await docResponse(updated, user) });      
+      305 +  });                                                         
+      306 +                                                              
+      307 +  docRoute(router, 'post', '/docs/:id/restore', 'restore', asy
+          +nc (req, res) => {                                            
+      308 +    const doc = currentDoc(req);                              
+      309 +    const updated = await DocumentModel.findOneAndUpdate(     
+      310 +      { _id: doc._id, state: 'trashed' },                     
+      311 +      { $set: { state: 'active', deletedAt: null, deletedBy: n
+          +ull, purgeAt: null } },                                       
+      312 +      { new: true },                                          
+      313 +    ).lean();                                                 
+      314 +    if (!updated) {                                           
+      315 +      res.status(409).json({ error: 'This document is not in t
+          +he trash any more.' });                                       
+      316 +      return;                                                 
+      317 +    }                                                         
+      318 +    res.json({ doc: await docResponse(updated, currentUser(req
+          +)) });                                                        
+      319 +  });                                                         
+      320 +                                                              
+      321 +  docRoute(router, 'delete', '/docs/:id/purge', 'purge', async
+          + (req, res) => {                                              
+      322 +    const doc = currentDoc(req);                              
+      323 +    if (!(await claimPurge(doc._id))) {                       
+      324 +      res.status(409).json({ error: 'This document is not in t
+          +he trash any more.' });                                       
+      325 +      return;                                                 
+      326 +    }                                                         
+      327 +    await finishPurge(storageDir, doc._id);                   
+      328 +    res.status(204).end();                                    
+      329 +  });                                                         
+      330 +                                                              
+      331 +  // ---------- Temporary links ----------                    
+      332 +  docRoute(router, 'post', '/docs/:id/links', 'createLink', as
+          +ync (req, res) => {                                           
+      333 +    const doc = currentDoc(req);                              
+      334 +    const ttl = (req.body ?? {}).ttl as unknown;              
+      335 +    if (typeof ttl !== 'string' || !(ttl in LINK_TTLS)) {     
+      336 +      res.status(400).json({ error: "ttl must be '15m', '1h' o
+          +r '24h'." });                                                 
+      337 +      return;                                                 
+      338 +    }                                                         
+      339 +    const token = crypto.randomBytes(32).toString('base64url')
+          +; // 256 bits                                                 
+      340 +    const expiresAt = new Date(Date.now() + LINK_TTLS[ttl as k
+          +eyof typeof LINK_TTLS]);                                      
+      341 +    const link = await ShareLink.create({                     
+      342 +      docId: doc._id,                                         
+      343 +      tokenHash: hashToken(token),                            
+      344 +      createdBy: currentUser(req)._id,                        
+      345 +      expiresAt,                                              
+      346 +    });                                                       
+      347 +    // The raw token is returned exactly once and never stored
+          +.                                                             
+      348 +    res.status(201).json({ _id: String(link._id), url: `/s/${t
+          +oken}`, expiresAt });                                         
+      349 +  });                                                         
+      350 +                                                              
+      351 +  docRoute(router, 'get', '/docs/:id/links', 'listLinks', asyn
+          +c (req, res) => {                                             
+      352 +    const doc = currentDoc(req);                              
+      353 +    const links = await ShareLink.find({ docId: doc._id, revok
+          +edAt: null, expiresAt: { $gt: new Date() } })                 
+      354 +      .sort({ createdAt: -1 })                                
+      355 +      .lean();                                                
+      356 +    const names = await resolveNames(links.map((l) => l.create
+          +dBy));                                                        
+      357 +    res.json({                                                
+      358 +      items: links.map((l) => ({                              
+      359 +        _id: String(l._id),                                   
+      360 +        createdAt: l.createdAt,                               
+      361 +        expiresAt: l.expiresAt,                               
+      362 +        createdBy: String(l.createdBy),                       
+      363 +        createdByName: names.get(String(l.createdBy)),        
+      364 +      })),                                                    
+      365 +    });                                                       
+      366 +  });                                                         
+      367 +                                                              
+      368 +  docRoute(router, 'delete', '/docs/:id/links/:linkId', 'revok
+          +eLink', async (req, res) => {                                 
+      369 +    const doc = currentDoc(req);                              
+      370 +    const linkId = req.params.linkId ?? '';                   
+      371 +    const result = OBJECT_ID_RE.test(linkId)                  
+      372 +      ? await ShareLink.updateOne({ _id: linkId, docId: doc._i
+          +d, revokedAt: null }, { $set: { revokedAt: new Date() } })    
+      373 +      : { matchedCount: 0 };                                  
+      374 +    if (result.matchedCount === 0) {                          
+      375 +      res.status(404).json({ error: 'Link not found' });      
+      376 +      return;                                                 
+      377 +    }                                                         
+      378 +    res.status(204).end();                                    
+      379 +  });                                                         
+      380 +                                                              
+      381 +  return router;                                              
+      382 +}                                                             
+      383 +                                                              
+      384 +export function hashToken(token: string): string {            
+      385 +  return crypto.createHash('sha256').update(token).digest('hex
+          +');                                                           
+      386 +}                                                             
+      387 +                                                              
+      388 +export type { Request };                                      
+
+⏺ Write(~/Desktop/datastrike/server/src/middleware/loadLinkOr410.ts)
+  ⎿  Wrote 58 lines to
+     ~/Desktop/datastrike/server/src/middleware/loadLinkOr410.ts
+      1 import crypto from 'node:crypto';
+      2 import type { NextFunction, Request, Response } from 'express';
+      3 import { DocumentModel, ShareLink, User } from '../models/index.j
+        s';
+      4 import { can } from '../authz/policy.js';
+      5 
+      6 /** One message for expired, revoked, unknown, trashed or orphane
+        d links: they are indistinguishable. */
+      7 export const LINK_GONE_BODY = Object.freeze({ error: 'This link h
+        as expired or is no longer available.' });
+     … +51 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/public.ts)
+  ⎿  Wrote 52 lines to ~/Desktop/datastrike/server/src/routes/public.ts
+       1 import { Router } from 'express';
+       2 import { Version } from '../models/index.js';
+       3 import { currentLink, LINK_GONE_BODY, loadLinkOr410 } from '../m
+         iddleware/loadLinkOr410.js';
+       4 import { asyncHandler } from './asyncHandler.js';
+       5 import { sendStoredFile } from '../storage/send.js';
+       6 
+       7 /**
+       8  * Public, session-less routes. GET only, scoped to the ONE docu
+         ment the token names:
+     … +44 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/routes/admin.ts)
+  ⎿  Wrote 162 lines to ~/Desktop/datastrike/server/src/routes/admin.ts
+       1 import { Router } from 'express';
+       2 import { Types } from 'mongoose';
+       3 import { Group, ROLES, User, type Role } from '../models/index.j
+         s';
+       4 import { currentUser, loadUser } from '../middleware/loadUser.js
+         ';
+       5 import { requireAction } from '../middleware/requireAction.js';
+       6 import { asyncHandler, OBJECT_ID_RE } from './asyncHandler.js';
+       7 
+       8 const userJson = (
+     … +154 lines (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/server/src/jobs/janitor.ts)
+  ⎿  Wrote 71 lines to ~/Desktop/datastrike/server/src/jobs/janitor.ts
+       1 import fs from 'node:fs/promises';
+       2 import path from 'node:path';
+       3 import { DocumentModel, Version } from '../models/index.js';
+       4 import { claimPurge, finishPurge } from '../services/documents.j
+         s';
+       5 import { storagePaths } from '../storage/paths.js';
+       6 
+       7 export const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+       8 
+       9 export interface JanitorOptions {
+     … +62 lines (ctrl+o to expand)
+
+⏺ Update(~/Desktop/datastrike/server/src/jobs/janitor.ts)
+  ⎿  Added 5 lines, removed 1 line
+      65          removed++;
+      66        }
+      67      }
+      68 -    await fs.rmdir(dirPath).catch(() => undefined); // only suc
+         -ceeds when empty                                               
+      68 +    // Remove empty doc dirs, but only old ones: a brand-new up
+         +load may have just created it.                                 
+      69 +    const dirStat = await fs.stat(dirPath).catch(() => null);  
+      70 +    if (dirStat && now.getTime() - dirStat.mtimeMs >= ORPHAN_MI
+         +N_AGE_MS) {                                                    
+      71 +      await fs.rmdir(dirPath).catch(() => undefined); // only s
+         +ucceeds when empty                                             
+      72 +    }                                                          
+      73    }
+      74    return removed;
+      75  }
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/docs.ts)
+  ⎿  Removed 2 lines
+      384  export function hashToken(token: string): string {
+      385    return crypto.createHash('sha256').update(token).digest('hex
+           ');
+      386  }
+      387 -                                                              
+      388 -export type { Request };                                      
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/docs.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  import crypto from 'node:crypto';
+      2 -import { Router, type Request, type Response } from 'express';  
+      2 +import { Router, type Response } from 'express';                
+      3  import { Types } from 'mongoose';
+      4  import { DOC_TYPES, DocumentModel, Group, ShareLink, User, Versi
+         on, type DocType } from '../models/index.js';
+      5  import {
+
+⏺ Write(~/Desktop/datastrike/server/src/app.ts)
+  ⎿  Added 8 lines, removed 2 lines
+      1  import express from 'express';
+      2  import session from 'express-session';
+      3  import { authRouter } from './routes/auth.js';
+      4 -import { docsRouter } from './routes/docs.js';                  
+      4 +import { createDocsRouter } from './routes/docs.js';            
+      5 +import { createAdminRouter } from './routes/admin.js';          
+      6 +import { createPublicRouter } from './routes/public.js';        
+      7  import { errorHandler } from './middleware/errorHandler.js';
+      8 
+      9  export interface AppOptions {
+     ...
+      20 
+      21    app.use(express.json({ limit: '100kb' }));
+      22 
+      23 +  // Public link routes are session-less: mounted BEFORE the se
+         +ssion middleware.                                              
+      24 +  app.use('/api', createPublicRouter({ storageDir: opts.storage
+         +Dir }));                                                       
+      25 +                                                               
+      26    // MVP: default in-memory store (ARCHITECTURE §9 explains why
+           this breaks with several instances).
+      27    app.use(
+      28      session({
+     ...
+      40    );
+      41 
+      42    app.use('/api', authRouter);
+      38 -  app.use('/api', docsRouter);                                 
+      43 +  app.use('/api', createDocsRouter({ storageDir: opts.storageDi
+         +r }));                                                         
+      44 +  app.use('/api', createAdminRouter());                        
+      45 
+      46    app.use('/api', (_req, res) => {
+      47      res.status(404).json({ error: 'Not found' });
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/auth.ts)
+  ⎿  Added 2 lines, removed 2 lines
+       7  // Compared against when the username doesn't exist, so respons
+          e time doesn't reveal valid usernames.
+       8  const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
+       9 
+      10 +/** API contract: {_id, username, displayName, role}. */       
+      11  export function publicUser(u: AuthUser) {
+      12    return {
+      12 -    id: u._id.toString(),                                      
+      13 +    _id: u._id.toString(),                                     
+      14      username: u.username,
+      15      displayName: u.displayName,
+      16      role: u.role,
+      16 -    groupIds: u.groupIds.map((g) => g.toString()),             
+      17    };
+      18  }
+      19 
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/auth.ts)
+  ⎿  Added 3 lines, removed 3 lines
+      42      await regenerate(req);
+      43      req.session.userId = user._id.toString();
+      44 
+      45 -    res.json({                                                 
+      46 -      user: publicUser({                                       
+      45 +    res.json(                                                  
+      46 +      publicUser({                                             
+      47          _id: user._id,
+      48          username: user.username,
+      49          displayName: user.displayName,
+      50          role: user.role,
+      51          groupIds: user.groupIds ?? [],
+      52        }),
+      53 -    });                                                        
+      53 +    );                                                         
+      54    } catch (err) {
+      55      next(err);
+      56    }
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/auth.ts)
+  ⎿  Added 1 line, removed 1 line
+      65  });
+      66 
+      67  authRouter.get('/me', loadUser, (req, res) => {
+      68 -  res.json({ user: publicUser(currentUser(req)) });            
+      68 +  res.json(publicUser(currentUser(req)));                      
+      69  });
+
+⏺ Write(~/Desktop/datastrike/server/src/index.ts)
+  ⎿  Added 15 lines
+       2  import { loadConfig } from './config.js';
+       3  import { createApp } from './app.js';
+       4  import { ensureStorageDirs } from './storage/paths.js';
+       5 +import { runJanitor } from './jobs/janitor.js';                
+       6  // Register ALL models so syncIndexes() builds every index from
+           ARCHITECTURE §2.
+       7  import './models/index.js';
+       8 
+       9 +const JANITOR_INTERVAL_MS = 60 * 60 * 1000;                    
+      10 +                                                               
+      11  async function main() {
+      12    const config = loadConfig();
+      13    await mongoose.connect(config.mongoUri);
+     ...
+      23    app.listen(config.port, () => {
+      24      console.log(`API listening on http://localhost:${config.por
+          t}`);
+      25    });
+      26 +                                                               
+      27 +  // Hourly housekeeping (not started in tests; tests call runJ
+         +anitor directly with a fake clock).                            
+      28 +  const janitor = async () => {                                
+      29 +    try {                                                      
+      30 +      const r = await runJanitor({ storageDir: config.storageDi
+         +r });                                                          
+      31 +      if (r.purged || r.resumed || r.orphansRemoved) console.lo
+         +g('janitor:', r);                                              
+      32 +    } catch (err) {                                            
+      33 +      console.error('janitor failed:', err);                   
+      34 +    }                                                          
+      35 +  };                                                           
+      36 +  void janitor();                                              
+      37 +  setInterval(janitor, JANITOR_INTERVAL_MS);                   
+      38  }
+      39 
+      40  main().catch((err) => {
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/docs.ts)
+  ⎿  Added 1 line, removed 3 lines
+      25  export const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+      26  export const LINK_TTLS = { '15m': 15 * 60_000, '1h': 60 * 60_00
+          0, '24h': 24 * 60 * 60_000 } as const;
+      27 
+      28 -type LeanDoc = NonNullable<Awaited<ReturnType<typeof loadFresh>
+         ->>;                                                            
+      29 -                                                               
+      28  function loadFresh(id: Types.ObjectId) {
+      29    return DocumentModel.findById(id).lean();
+      30  }
+      31 
+      34 -async function docResponse(doc: LeanDoc, user: PolicyUser) {   
+      32 +async function docResponse(doc: DocumentDoc, user: PolicyUser) 
+         +{                                                              
+      33    return docToJson(doc, user, await resolveNames(docNameIds(doc
+          )));
+      34  }
+      35 
+
+⏺ Update(~/Desktop/datastrike/server/src/routes/docs.ts)
+  ⎿  Added 10 lines, removed 1 line
+       1  import crypto from 'node:crypto';
+       2  import { Router, type Response } from 'express';
+       3  import { Types } from 'mongoose';
+       4 -import { DOC_TYPES, DocumentModel, Group, ShareLink, User, Vers
+         -ion, type DocType } from '../models/index.js';                 
+       4  import {
+       5 +  DOC_TYPES,                                                   
+       6 +  DocumentModel,                                               
+       7 +  Group,                                                       
+       8 +  ShareLink,                                                   
+       9 +  User,                                                        
+      10 +  Version,                                                     
+      11 +  type DocType,                                                
+      12 +  type DocumentDoc,                                            
+      13 +} from '../models/index.js';                                   
+      14 +import {                                                       
+      15    can,
+      16    checkGrant,
+      17    denialStatus,
+
+⏺ Update(~/Desktop/datastrike/server/src/storage/upload.ts)
+  ⎿  Added 4 lines, removed 2 lines
+      25   * Converts multer errors into clear JSON 400/413 responses. mu
+          lter removes partial files on error.
+      26   */
+      27  export function receiveFile(storageDir: string) {
+      28 -  const upload = multer({                                      
+      28 +  // defParamCharset (multer >= 2) decodes non-ASCII filenames 
+         +as UTF-8; @types/multer 1.x lacks it.                          
+      29 +  const options: multer.Options & { defParamCharset: string } =
+         + {                                                             
+      30      storage: multer.diskStorage({
+      31        destination: storagePaths(storageDir).tmp,
+      32        filename: (_req, _file, cb) => cb(null, crypto.randomUUID
+          ()),
+      33      }),
+      34      limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 5 }
+          ,
+      35      defParamCharset: 'utf8',
+      35 -  }).single('file');                                           
+      36 +  };                                                           
+      37 +  const upload = multer(options).single('file');               
+      38 
+      39    return function receiveFile(req: Request, res: Response, next
+          : NextFunction) {
+      40      // Cheap early reject when the client announces a body far 
+          above the limit.
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Typecheck is clean. Next I'll update the existing tests for the bare /api/me
+  shape and extend the route inventory so it also checks the public routes:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the route inventory changes, plus a shape check in the auth test:
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 6 lines, removed 1 line
+      65        continue;
+      66      }
+      67 
+      68 -    if (PUBLIC_ROUTES.has(key) || isPublicLinkRoute(r.path)) co
+         -ntinue;                                                        
+      68 +    if (isPublicLinkRoute(r.path)) {                           
+      69 +      if (!names.includes('loadLinkOr410')) problems.push(`${ke
+         +y}: missing loadLinkOr410`);                                   
+      70 +      if (r.method !== 'GET') problems.push(`${key}: public rou
+         +tes must be GET only`);                                        
+      71 +      continue;                                                
+      72 +    }                                                          
+      73 +    if (PUBLIC_ROUTES.has(key)) continue;                      
+      74      if (!names.includes('loadUser')) problems.push(`${key}: mis
+          sing loadUser`);
+      75    }
+      76    return problems;
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 33 lines, removed 2 lines
+       80    const app = createApp({ sessionSecret: 'x', storageDir: '/no
+           nexistent' });
+       81    const routes = collectRoutes(app);
+       82 
+       83 -  it('finds the routes registered so far', () => {            
+       83 +  it('finds every route in the agreed API contract', () => {  
+       84      const keys = routes.map((r) => `${r.method} ${r.path}`);
+       85 -    expect(keys).toEqual(expect.arrayContaining(['POST /login'
+          -, 'POST /logout', 'GET /me', 'GET /docs/:id']));              
+       85 +    expect(keys).toEqual(                                     
+       86 +      expect.arrayContaining([                                
+       87 +        'POST /login',                                        
+       88 +        'POST /logout',                                       
+       89 +        'GET /me',                                            
+       90 +        'GET /docs',                                          
+       91 +        'POST /docs',                                         
+       92 +        'GET /docs/:id',                                      
+       93 +        'GET /docs/:id/download',                             
+       94 +        'GET /docs/:id/versions',                             
+       95 +        'GET /docs/:id/versions/:n/download',                 
+       96 +        'POST /docs/:id/versions',                            
+       97 +        'POST /docs/:id/grants',                              
+       98 +        'DELETE /docs/:id/grants/:principalId',               
+       99 +        'DELETE /docs/:id',                                   
+      100 +        'POST /docs/:id/restore',                             
+      101 +        'DELETE /docs/:id/purge',                             
+      102 +        'GET /trash',                                         
+      103 +        'POST /docs/:id/links',                               
+      104 +        'GET /docs/:id/links',                                
+      105 +        'DELETE /docs/:id/links/:linkId',                     
+      106 +        'GET /public/links/:token',                           
+      107 +        'GET /public/links/:token/content',                   
+      108 +        'GET /users',                                         
+      109 +        'PATCH /users/:id/role',                              
+      110 +        'GET /groups',                                        
+      111 +        'POST /groups',                                       
+      112 +        'DELETE /groups/:id',                                 
+      113 +        'POST /groups/:id/members',                           
+      114 +        'DELETE /groups/:id/members/:userId',                 
+      115 +      ]),                                                     
+      116 +    );                                                        
+      117    });
+      118 
+      119    it('every /docs/:id route runs loadUser then loadDocOr404(ac
+           tion) before its handler; every other non-public route runs lo
+           adUser', () => {
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 23 lines, removed 1 line
+      124      const docRoutes = routes
+      125        .filter((r) => r.path.startsWith('/docs/:id'))
+      126        .map((r) => `${r.method} ${r.path} -> ${r.handlers.find(
+           (h) => h.authzAction)?.authzAction}`);
+      127 -    expect(docRoutes).toContain('GET /docs/:id -> view');     
+      127 +    expect(docRoutes.sort()).toEqual(                         
+      128 +      [                                                       
+      129 +        'GET /docs/:id -> view',                              
+      130 +        'GET /docs/:id/download -> download',                 
+      131 +        'GET /docs/:id/versions -> listVersions',             
+      132 +        'GET /docs/:id/versions/:n/download -> downloadVersion
+          +',                                                            
+      133 +        'POST /docs/:id/versions -> uploadVersion',           
+      134 +        'POST /docs/:id/grants -> share',                     
+      135 +        'DELETE /docs/:id/grants/:principalId -> unshare',    
+      136 +        'DELETE /docs/:id -> delete',                         
+      137 +        'POST /docs/:id/restore -> restore',                  
+      138 +        'DELETE /docs/:id/purge -> purge',                    
+      139 +        'POST /docs/:id/links -> createLink',                 
+      140 +        'GET /docs/:id/links -> listLinks',                   
+      141 +        'DELETE /docs/:id/links/:linkId -> revokeLink',       
+      142 +      ].sort(),                                               
+      143 +    );                                                        
+      144    });
+      145 
+      146 +  it('admin routes are guarded by requireAction', () => {     
+      147 +    const adminRoutes = routes.filter((r) => /^\/(groups|users
+          +\/:id\/role)/.test(r.path));                                  
+      148 +    expect(adminRoutes.length).toBe(6);                       
+      149 +    for (const r of adminRoutes) expect(r.handlers.map((h) => 
+          +h.name), `${r.method} ${r.path}`).toContain('requireAction'); 
+      150 +  });                                                         
+      151 +                                                              
+      152    it('self-test: the checker catches a route registered withou
+           t docRoute', () => {
+      153      const bad = express();
+      154      const r = Router();
+
+⏺ Update(~/Desktop/datastrike/server/test/auth.test.ts)
+  ⎿  Added 1 line
+      42      expect(login.body.passwordHash).toBeUndefined();
+      43 
+      44      const me = await agent.get('/api/me').expect(200);
+      45 +    expect(Object.keys(me.body).sort()).toEqual(['_id', 'displa
+         +yName', 'role', 'username']);                                  
+      46      expect(me.body.username).toBe('bob');
+      47 
+      48      await agent.post('/api/logout').expect(204);
+
+⏺ Now the flow tests, covering the scenarios you listed:
+
+⏺ Write(~/Desktop/datastrike/server/test/docs.flow.test.ts)
+  ⎿  Wrote 359 lines to ~/Desktop/datastrike/server/test/docs.flow.test.ts
+       1 import fs from 'node:fs/promises';
+       2 import path from 'node:path';
+       3 import { afterAll, beforeAll, describe, expect, it } from 'vites
+         t';
+       4 import request from 'supertest';
+       5 import { Types } from 'mongoose';
+       6 import { DocumentModel, ShareLink, User, Version } from '../src/
+         models/index.js';
+       7 import { DEMO_PASSWORD, seedUsers } from '../src/seed.js';
+       8 import { runJanitor } from '../src/jobs/janitor.js';
+     … +351 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Three tests failed for real reasons: the inventory test needs an actual temp
+  directory since multer creates it at router build, the 6 MB upload hit EPIPE
+  because the server replied 413 before draining the body (the fix is to drain
+  up to a cap first), and my ../.. expectation was wrong, though the token still
+  can't reach the other document. · summary
+
+⏺ Update(~/Desktop/datastrike/server/src/storage/upload.ts)
+  ⎿  Added 23 lines, removed 3 lines
+      53    };
+      54  }
+      55 
+      56 -/** Respond without leaving the client blocked on an unread req
+         -uest body. */                                                  
+      56 +const DRAIN_CAP_BYTES = 20 * 1024 * 1024;                      
+      57 +                                                               
+      58 +/**                                                            
+      59 + * Respond only after the rest of the request body has been rea
+         +d (drained, not stored).                                       
+      60 + * Answering mid-upload makes the client hit EPIPE/ECONNRESET a
+         +nd it never sees the 413.                                      
+      61 + * Bodies beyond DRAIN_CAP_BYTES are cut off: respond, then clo
+         +se the connection.                                             
+      62 + */                                                            
+      63  function reject(req: Request, res: Response, status: number, er
+          ror: string) {
+      58 -  res.setHeader('Connection', 'close');                        
+      59 -  res.status(status).json({ error });                          
+      64 +  const send = () => {                                         
+      65 +    if (!res.headersSent) res.status(status).json({ error });  
+      66 +  };                                                           
+      67 +  if (req.readableEnded) return send();                        
+      68 +                                                               
+      69 +  let drained = 0;                                             
+      70 +  req.on('data', (chunk: Buffer) => {                          
+      71 +    drained += chunk.length;                                   
+      72 +    if (drained > DRAIN_CAP_BYTES && !res.headersSent) {       
+      73 +      res.setHeader('Connection', 'close');                    
+      74 +      send();                                                  
+      75 +      res.on('finish', () => req.destroy());                   
+      76 +    }                                                          
+      77 +  });                                                          
+      78 +  req.once('end', send);                                       
+      79 +  req.once('error', send);                                     
+      80    req.resume();
+      81  }
+      82 
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 2 lines, removed 1 line
+      77  }
+      78 
+      79  describe('route inventory', () => {
+      80 -  const app = createApp({ sessionSecret: 'x', storageDir: '/non
+         -existent' });                                                  
+      80 +  // multer creates <storageDir>/tmp when the router is built, 
+         +so use a real temp dir.                                        
+      81 +  const app = createApp({ sessionSecret: 'x', storageDir: fs.mk
+         +dtempSync(path.join(os.tmpdir(), 'inv-')) });                  
+      82    const routes = collectRoutes(app);
+      83 
+      84    it('finds every route in the agreed API contract', () => {
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 3 lines
+      1 +import fs from 'node:fs';                                       
+      2 +import os from 'node:os';                                       
+      3 +import path from 'node:path';                                   
+      4  import { describe, expect, it } from 'vitest';
+      5  import express, { Router } from 'express';
+      6  import { createApp } from '../src/app.js';
+
+⏺ Update(~/Desktop/datastrike/server/test/docs.flow.test.ts)
+  ⎿  Added 2 lines, removed 1 line
+      350      const content = await anon().get(`/api/public/links/${toke
+           n}/content?docId=${other}`).expect(200);
+      351      expect(content.text).toBe('AAA');
+      352      await anon().get(`/api/public/links/${token}/versions`).ex
+           pect(404);
+      353 -    await anon().get(`/api/public/links/${token}/content/../..
+          -/docs/${other}`).expect(401);                                 
+      353 +    // The client normalises this to /api/public/links/docs/<o
+          +ther>: no such route.                                         
+      354 +    await anon().get(`/api/public/links/${token}/content/../..
+          +/docs/${other}`).expect(404);                                 
+      355      await anon().get(`/api/docs/${other}`).expect(401);
+      356      await anon().get('/api/docs').expect(401);
+      357      await anon().post(`/api/public/links/${token}`).expect(404
+           );
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+⏺ The bundler renamed requireAction to requireAction2 to avoid shadowing, which
+  broke the test's name check. I'm giving the function an explicit name and its
+  own symbol marker, as loadDocOr404 already does. · summary
+
+⏺ Write(~/Desktop/datastrike/server/src/middleware/requireAction.ts)
+  ⎿  Added 6 lines, removed 1 line
+       2  import { canGlobal, type GlobalAction } from '../authz/policy.j
+          s';
+       3  import { currentUser } from './loadUser.js';
+       4 
+       5 +/** Marker the route-inventory test looks for (function names g
+         +et mangled by bundlers). */                                    
+       6 +export const REQUIRE_ACTION_MARK = Symbol.for('datastride.requi
+         +reAction');                                                    
+       7 +                                                               
+       8  /** For non-document routes (users, groups, document creation).
+           Mount after loadUser. */
+       9  export function requireAction(action: GlobalAction): RequestHan
+          dler {
+       7 -  return function requireAction(req: Request, res: Response, ne
+         -xt: NextFunction) {                                            
+      10 +  const mw = (req: Request, res: Response, next: NextFunction) 
+         +=> {                                                           
+      11      if (!canGlobal(currentUser(req), action)) {
+      12        res.status(403).json({ error: 'You do not have permission
+           to do this' });
+      13        return;
+      14      }
+      15      next();
+      16    };
+      17 +  Object.defineProperty(mw, 'name', { value: 'requireAction' })
+         +;                                                              
+      18 +  return Object.assign(mw, { [REQUIRE_ACTION_MARK]: action }); 
+      19  }
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 4 lines, removed 1 line
+      150    it('admin routes are guarded by requireAction', () => {
+      151      const adminRoutes = routes.filter((r) => /^\/(groups|users
+           \/:id\/role)/.test(r.path));
+      152      expect(adminRoutes.length).toBe(6);
+      153 -    for (const r of adminRoutes) expect(r.handlers.map((h) => 
+          -h.name), `${r.method} ${r.path}`).toContain('requireAction'); 
+      153 +    for (const r of adminRoutes) {                            
+      154 +      const actions = r.handlers.map((h) => h.requireAction).f
+          +ilter(Boolean);                                               
+      155 +      expect(actions, `${r.method} ${r.path}`).toEqual([r.path
+          +.startsWith('/groups') ? 'manageGroups' : 'manageUsers']);    
+      156 +    }                                                         
+      157    });
+      158 
+      159    it('self-test: the checker catches a route registered withou
+           t docRoute', () => {
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 5 lines, removed 1 line
+      34              path: layer.route.path,
+      35              handlers: layer.route.stack.map((s) => {
+      36                const h = s.handle as { name: string } & Record<s
+          ymbol, unknown>;
+      37 -              return { name: h.name, authzAction: h[AUTHZ_MARK]
+         - as string | undefined };                                      
+      37 +              return {                                         
+      38 +                name: h.name,                                  
+      39 +                authzAction: h[AUTHZ_MARK] as string | undefine
+         +d,                                                             
+      40 +                requireAction: h[REQUIRE_ACTION_MARK] as string
+         + | undefined,                                                  
+      41 +              };                                               
+      42              }),
+      43            });
+      44          }
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 1 line, removed 1 line
+      14  interface RouteInfo {
+      15    method: string;
+      16    path: string;
+      17 -  handlers: { name: string; authzAction?: string }[];          
+      17 +  handlers: { name: string; authzAction?: string; requireAction
+         +?: string }[];                                                 
+      18  }
+      19 
+      20  type Layer = {
+
+⏺ Update(~/Desktop/datastrike/server/test/routeInventory.test.ts)
+  ⎿  Added 1 line
+       5  import express, { Router } from 'express';
+       6  import { createApp } from '../src/app.js';
+       7  import { AUTHZ_MARK } from '../src/middleware/loadDocOr404.js';
+       8 +import { REQUIRE_ACTION_MARK } from '../src/middleware/requireA
+         +ction.js';                                                     
+       9 
+      10  /**
+      11   * Route inventory: walks the real Express app and fails if any
+           route can be
+
+⏺ Update(~/Desktop/datastrike/ARCHITECTURE.md)
+  ⎿  Added 2 lines
+      276 
+      277  ## 7. Failures halfway through
+      278 
+      279 +> **MVP implements temp -> validate -> $inc -> rename -> inser
+          +t row; pending rows are designed only.**                      
+      280 +                                                              
+      281  **Upload of a new version** (honours CLAUDE.md: temp file → co
+           mmit DB → rename):
+      282 
+      283  1. Stream to `storage/tmp/<uuid>`, enforcing a 5 MB limit whil
+           e streaming (abort at 5 MB + 1 byte). Compute size and SHA-256
+           .
+
+  Ran 1 shell command (ctrl+o to expand)
+⏺ All 758 tests pass, three runs in a row. Your tsx watch server will have
+  reloaded with the new code, so as a quick read-only check I'll log in to it
+  and list documents:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Steps 3 and 4 are built and npm test passes: 758 tests, three clean runs in a 
+  row. The server typecheck is clean, and your dev server on :4000 reloaded and
+  answers the new API shapes (I ran a read-only login, /api/me and list check
+  against it).
+
+  My background server had already exited (the exit-137 notice). The process on
+  :4000 is your tsx watch, so I left it running.
+
+  What's built
+  - Documents:
+    - List/search puts the type and search filters on top of the policy filter
+      (which is stricter for the main list than for the trash) and escapes the
+      search text.
+    - Upload follows the pipeline: temp → validate → $inc → rename → insert row,
+      and the temp file is deleted on any failure. A brand-new document's row
+      is inserted last.
+    - Download, versions and version download: a new version must match the
+      document's type, and the "current" version only ever moves to a higher
+      number.
+    - Grants are applied with the role caps, and adding one replaces any
+      existing grant for that person or group in a single step.
+  - Trash:
+    - Delete, restore and purge only succeed if the document is in the expected
+      state at that moment.
+    - Purge removes the files first, then the database rows.
+    - GET /api/trash lists trashed documents for their owner and for admins.
+  - Janitor: has an injectable clock and runs hourly from index.ts. It finishes
+    documents stuck mid-purge, purges trash past 7 days, and removes files older
+    than 1 hour that no version references.
+  - Links:
+    - Only the token's hash is stored, and loadLinkOr410 re-checks every rule on
+      every request.
+    - Public routes run before the session middleware, so they never create a
+      cookie.
+  - Users and groups: all the admin routes in your list.
+  - The §7 note is added to ARCHITECTURE.md.
+
+  Bugs the tests caught
+  1. Oversized uploads never showed the 413. The server answered while the
+     client was still sending, so the client got a broken connection instead of
+     "File is too large" (a browser would show a network error). It now reads
+     and discards the rest of the body before answering, up to a 20 MB cap.
+  2. Admin-route check was unreliable. The bundler renamed the requireAction
+     middleware, so the test's check by function name failed. Both authz
+     middlewares are now tagged with a symbol, and the test also checks which
+     action each admin route requires.
+
+  Things to decide
+  - Editors can't share with groups from the UI. GET /api/groups is admin-only
+    as you specified, so the share dialog shows "No groups yet" for editors,
+    even though the Assumptions say editors may share with groups. Fix: open GET
+    /api/groups to any signed-in user, returning names only.
+  - Two "designed only" items are now built, because they were a few lines each:
+    the last-admin guard (409) and RFC 5987 filename* (the client already reads
+    it).
+
+  The datastride-mongo Docker container is still running for your dev server.
+
+✻ Cooked for 8m 54s · done 10:39 AM
+
+❯ Files bani ya nahi                                                            
+                                                                                
+  ls server/src/routes server/src/jobs server/src/middleware                    
+                                                                                
+  Public link routes aur janitor ka code hai ya nahi                            
+                                                                                
+  grep -rln "api/public\|loadLinkOr410" server/src                              
+  grep -rln "purgeAt" server/src                                                
+                                                                                
+  Saare tests chalao                                                            
+                                                                                
+  npm test                                                                      
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I ran all three checks, and everything is in place: the files exist and npm 
+  test passes all 758 tests (5 files).
+
+  Files:
+  - server/src/routes/: admin.ts, asyncHandler.ts, auth.ts, docRoute.ts,
+    docs.ts, public.ts, serialize.ts
+  - server/src/jobs/: janitor.ts
+  - server/src/middleware/: errorHandler.ts, loadDocOr404.ts, loadLinkOr410.ts,
+    loadUser.ts, requireAction.ts
+
+  Public link routes: the grep found them in middleware/loadLinkOr410.ts and
+  routes/public.ts. The hits are for loadLinkOr410, not the literal text
+  api/public. The /api prefix is added where the router is mounted in app.ts,
+  and the routes themselves are declared as /public/links/:token and
+  /public/links/:token/content.
+
+  purgeAt and the janitor: found in models/Document.ts, jobs/janitor.ts,
+  routes/docs.ts (which sets now + 7 days on delete) and routes/serialize.ts.
+
+  npm test:
+
+  ┌────────────────────────┬───────┐
+  │          File          │ Tests │
+  ├────────────────────────┼───────┤
+  │ docs.flow.test.ts      │ 18    │
+  ├────────────────────────┼───────┤
+  │ visibility.db.test.ts  │ 15    │
+  ├────────────────────────┼───────┤
+  │ auth.test.ts           │ 7     │
+  ├────────────────────────┼───────┤
+  │ policy.unit.test.ts    │ 713   │
+  ├────────────────────────┼───────┤
+  │ routeInventory.test.ts │ 5     │
+  └────────────────────────┴───────┘
+
+✻ Churned for 20s · done 10:45 AM
+
+❯ all task done                                                                 
+
+⏺ The server is done: the step 3 and 4 APIs are built and all 758 tests pass.
+  The full brief isn't finished yet, though. These are still open:
+
+  ┌────────────────────────────────┬────────────────────────────────────────┐
+  │              Item              │                 Status                 │
+  ├────────────────────────────────┼────────────────────────────────────────┤
+  │ README (setup, seed, demo      │ Not written. The brief requires it;    │
+  │ credentials, Assumptions,      │ the Assumptions are only in            │
+  │ Known limitations)             │ ARCHITECTURE.md so far.                │
+  ├────────────────────────────────┼────────────────────────────────────────┤
+  │                                │ Built in parallel. I haven't run or    │
+  │ Client                         │ typechecked it against the final       │
+  │                                │ server.                                │
+  ├────────────────────────────────┼────────────────────────────────────────┤
+  │ Demo (screenshots or           │                                        │
+  │ recording: main flows, link    │ Not done                               │
+  │ expiring, trash/restore, an    │                                        │
+  │ access restriction)            │                                        │
+  ├────────────────────────────────┼────────────────────────────────────────┤
+  │ DECISIONS.md                   │ You said you'd write it                │
+  ├────────────────────────────────┼────────────────────────────────────────┤
+  │                                │ You exported part 1. This session      │
+  │ AI history                     │ needs exporting too (/export           │
+  │                                │ ai-history/02-build.txt).              │
+  ├────────────────────────────────┼────────────────────────────────────────┤
+  │ Docker (bonus)                 │ Not done                               │
+  └────────────────────────────────┴────────────────────────────────────────┘
+
+  Two notes for the decision notes and known limitations:
+  - Editors can't share with groups from the UI, because GET /api/groups is
+    admin-only.
+  - Things I corrected along the way: the missing indexes (step 1), the
+    oversized-upload error never reaching the client, and the admin-route test
+    check that broke when the bundler renamed requireAction.
+
+  The quickest next step is the README with the setup command, demo credentials
+  and known limitations, plus a typecheck and smoke test of the client. Want me
+  to do that?
+
+✻ Cooked for 7s · done 10:46 AM
+
+❯ prepare a proper readme for this                                              
+
+⏺ I'll check the client's current state first, so the setup steps in the README
+  are accurate:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ The client typechecks cleanly. One more check, the link viewer's polling
+  interval, since the README will state it:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Write(~/Desktop/datastrike/README.md)
+  ⎿  Wrote 263 lines to ~/Desktop/datastrike/README.md
+      1 # DataStride Secure Document Workspace
+      2 
+      3 A web app where people upload, manage and share PDF, CSV and TXT
+        documents according to their role and the permissions set on each
+         document. Every access decision is made on the server, in one mo
+        dule (`server/src/authz/policy.ts`).
+      4 
+      5 - **Stack:** TypeScript (strict) · React + Vite · Express · Mongo
+        DB (Mongoose) · files on local disk
+      6 - **Tests:** Vitest + Supertest + mongodb-memory-server, run with
+     … +258 lines (~18 KB) (ctrl+o to expand)
+
+⏺ I've written README.md at the repo root. Its commands and file paths match the
+  repo as it is now; I re-checked the client typecheck, the .env.example
+  variables and the polling interval before writing.
+
+  It covers:
+  - Demo credentials for the four accounts, all with Password123!.
+  - Quick start: prerequisites, the Docker command for MongoDB, then npm install
+    → copy .env → npm run seed → npm run dev, plus the environment variables
+    and scripts.
+  - Tests: what each of the 5 files proves (758 tests), and the two deliberate
+    bugs I used to check the tests catch mistakes.
+  - How authorization works, in five steps.
+  - Features mapped to brief §4–5, including the required statement of what
+    "view only" means for links.
+  - API reference: every endpoint, who may call it, and the status codes.
+  - Project layout.
+  - Assumptions: 14 decisions where the brief is silent, as the brief requires.
+  - Known limitations, listed honestly: editors can't share with groups in the
+    UI, sessions are in memory, there's no rate limiting, an open link viewer
+    notices a revocation up to 15 s late, crash recovery is partial, there are
+    no client tests, and there's no Docker.
+  - Threat model summary, plus links to the AI history.
+
+  Before you submit:
+  - DECISIONS.md: the README links to it, but it doesn't exist yet. You said
+    you'd write it.
+  - Demo screenshots: the brief requires them. Once you have them, add a "Demo"
+    section to the README linking to them.
+  - AI history: export this session as well, for example /export 
+    ai-history/02-build.txt, so ai-history/ holds the complete conversation.
+
+✻ Brewed for 1m 26s · done 10:52 AM
+
+❯ /export ai-history/02-server-full.txt                                         
+  ⎿  Conversation exported to /Users/abhijeetkrshah/Desktop/datastrike/client/sr
+     c/ai-history/02-server-full.txt

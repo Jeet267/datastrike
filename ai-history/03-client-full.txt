@@ -1,0 +1,577 @@
+ ▐▛███▛█   Claude Code v2.1.326
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/Desktop/datastrike
+
+
+❯ Read @CLAUDE.md, @ARCHITECTURE.md and @BRIEF.md. Another Claude session is    
+  building the server right now. You build ONLY the client in /client. Do NOT   
+  touch /server, root package.json or CLAUDE.md.                                
+                                                                                
+  API contract (server will implement exactly this; cookies via the Vite proxy, 
+  use credentials: 'include'):                                                  
+  POST /api/login {username,password}, POST /api/logout, GET /api/me -> {_id,   
+  username, displayName, role}                                                  
+  GET /api/docs?q=&type= -> [{_id, filename, type, size, ownerId, ownerName,    
+  createdAt, updatedAt, state, deletedBy?, deletedAt?, allowedActions[]}]       
+  POST /api/docs (multipart field "file"), GET /api/docs/:id                    
+  GET /api/docs/:id/download, GET /api/docs/:id/versions -> [{number, size,     
+  uploadedBy, createdAt}], GET /api/docs/:id/versions/:n/download, POST         
+  /api/docs/:id/versions (multipart "file")                                     
+  POST /api/docs/:id/grants {principalType:'user'|'group', principalId,         
+  level:'view'|'edit'}, DELETE /api/docs/:id/grants/:principalId                
+  DELETE /api/docs/:id, POST /api/docs/:id/restore, DELETE /api/docs/:id/purge, 
+  GET /api/trash                                                                
+  POST /api/docs/:id/links {ttl:'15m'|'1h'|'24h'} -> {url, expiresAt}, GET      
+  /api/docs/:id/links, DELETE /api/docs/:id/links/:linkId                       
+  GET /api/public/links/:token -> {filename, type, size, expiresInSeconds}, GET 
+  /api/public/links/:token/content (410 when expired)                           
+  GET /api/users, PATCH /api/users/:id/role {role}, GET/POST /api/groups,       
+  DELETE /api/groups/:id, POST /api/groups/:id/members {userId}, DELETE         
+  /api/groups/:id/members/:userId                                               
+  Errors: {error: string}.                                                      
+                                                                                
+  Build:                                                                        
+  - src/api.ts: typed fetch wrapper for all endpoints above, throws             
+  ApiError(status, message).                                                    
+  - react-router: /login, / (documents), /trash, /admin (admin only in UI),     
+  /s/:token (public viewer, no app shell).                                      
+  - Login page with a demo-users hint (alice/bob/charlie/david, Password123!).  
+  - Documents page: search box (debounced), type filter (all/pdf/csv/txt),      
+  table (name, owner, type, size, updated), and action buttons shown ONLY from  
+  allowedActions. Trashed stubs are shown greyed with "Deleted by X on date".   
+  - Upload dialog: client-side check (pdf/csv/txt, 5 MB) with clear messages,   
+  but the server stays the authority.                                           
+  - Document drawer: version history (who, when, size, download, upload new     
+  version), share panel (pick user or group, view/edit), links panel (create    
+  with TTL, copy URL, list active with expiry, revoke).                         
+  - Trash page (restore, delete forever) and Admin page (change role dropdown;  
+  groups: create, delete, add/remove members).                                  
+  - Public viewer /s/:token: show filename, a countdown, render TXT/CSV as      
+  text/table and PDF in an iframe; poll every 15s; on expiry or 410 remove the  
+  content and show "This link has expired".                                     
+  - Loading, empty, validation and error states everywhere; toast for errors;   
+  redirect to /login on 401.                                                    
+  - Clean responsive plain CSS (no UI library), a professional neutral look.    
+    Run npm run typecheck -w client and fix all errors. Then tell me what is    
+  done.                                                                         
+  ⎿  Read CLAUDE.md (28 lines)
+  ⎿  Read ARCHITECTURE.md (423 lines)
+  ⎿  Read BRIEF.md (263 lines)
+
+  Read 1 file, listed 1 directory, ran 2 shell commands (ctrl+o to expand)
+
+⏺ The real /api/me returns {user: {id, ...}}, but your contract says {_id, ...}.
+  I'll make the client accept both shapes and point this out at the end.
+  Installing react-router next.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the API layer.
+
+⏺ Write(client/src/api.ts)
+  ⎿  Wrote 353 lines to client/src/api.ts
+       1 // Typed wrapper around the server API. The client makes NO acce
+         ss decisions:
+       2 // it only reflects `allowedActions` and the server's responses.
+       3 
+       4 export type Role = 'admin' | 'editor' | 'viewer';
+       5 export type DocType = 'pdf' | 'csv' | 'txt';
+       6 export type DocState = 'active' | 'trashed';
+       7 export type Level = 'view' | 'edit';
+       8 export type Ttl = '15m' | '1h' | '24h';
+       9 
+     … +344 lines (ctrl+o to expand)
+
+⏺ Write(client/src/format.ts)
+  ⎿  Wrote 82 lines to client/src/format.ts
+       1 import type { DocType } from './api';
+       2 
+       3 export const MAX_BYTES = 5 * 1024 * 1024;
+       4 export const ALLOWED_EXT: Record<string, DocType> = { pdf: 'pdf'
+         , csv: 'csv', txt: 'txt' };
+       5 
+       6 export function formatSize(bytes: number): string {
+       7   if (!Number.isFinite(bytes)) return '—';
+       8   if (bytes < 1024) return `${bytes} B`;
+       9   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} 
+     … +74 lines (~2 KB) (ctrl+o to expand)
+
+⏺ Write(client/src/ui.tsx)
+  ⎿  Wrote 190 lines to client/src/ui.tsx
+       1 import { createContext, useCallback, useContext, useEffect, useR
+         ef, useState, type ReactNode } from 'react';
+       2 
+       3 // ---------------- Toasts + confirm dialog ----------------
+       4 
+       5 type ToastKind = 'error' | 'success' | 'info';
+       6 interface Toast {
+       7   id: number;
+       8   kind: ToastKind;
+       9   message: string;
+     … +181 lines (ctrl+o to expand)
+
+⏺ Write(client/src/auth.tsx)
+  ⎿  Wrote 64 lines to client/src/auth.tsx
+       1 import { createContext, useCallback, useContext, useEffect, useS
+         tate, type ReactNode } from 'react';
+       2 import { useLocation, useNavigate } from 'react-router-dom';
+       3 import { api, setUnauthorizedHandler, type Me } from './api';
+       4 
+       5 interface AuthApi {
+       6   /** undefined = still checking; null = signed out. */
+       7   me: Me | null | undefined;
+       8   login: (username: string, password: string) => Promise<void>;
+       9   logout: () => Promise<void>;
+     … +55 lines (ctrl+o to expand)
+
+⏺ Now the app shell, routes and login page.
+
+⏺ Write(client/src/App.tsx)
+  ⎿  Added 90 lines, removed 20 lines
+       1 -import { useEffect, useState } from 'react';                   
+       1 +import { useEffect, type ReactNode } from 'react';             
+       2 +import { BrowserRouter, Navigate, NavLink, Outlet, Route, Route
+         +s, useLocation } from 'react-router-dom';                      
+       3 +import { AuthProvider, useAuth } from './auth';                
+       4 +import { UiProvider, Spinner } from './ui';                    
+       5 +import { LoginPage } from './pages/LoginPage';                 
+       6 +import { DocumentsPage } from './pages/DocumentsPage';         
+       7 +import { TrashPage } from './pages/TrashPage';                 
+       8 +import { AdminPage } from './pages/AdminPage';                 
+       9 +import { PublicViewer } from './pages/PublicViewer';           
+      10 
+       3 -// Step 1 placeholder: proves the /api proxy and session work. 
+         -Real UI comes in a later step.                                 
+       4 -type Me = { username: string; displayName: string; role: string
+         - };                                                            
+       5 -                                                               
+      11  export function App() {
+       7 -  const [me, setMe] = useState<Me | null | undefined>(undefined
+         -);                                                             
+      12 +  return (                                                     
+      13 +    <BrowserRouter>                                            
+      14 +      <UiProvider>                                             
+      15 +        <AuthProvider>                                         
+      16 +          <Routes>                                             
+      17 +            {/* Public link viewer: no app shell, no session. *
+         +/}                                                             
+      18 +            <Route path="/s/:token" element={<PublicViewer />} 
+         +/>                                                             
+      19 +            <Route path="/login" element={<LoginPage />} />    
+      20 +            <Route element={<RequireAuth />}>                  
+      21 +              <Route element={<Shell />}>                      
+      22 +                <Route index element={<DocumentsPage />} />    
+      23 +                <Route path="trash" element={<TrashPage />} /> 
+      24 +                <Route                                         
+      25 +                  path="admin"                                 
+      26 +                  element={                                    
+      27 +                    <AdminOnly>                                
+      28 +                      <AdminPage />                            
+      29 +                    </AdminOnly>                               
+      30 +                  }                                            
+      31 +                />                                             
+      32 +              </Route>                                         
+      33 +            </Route>                                           
+      34 +            <Route path="*" element={<Navigate to="/" replace /
+         +>} />                                                          
+      35 +          </Routes>                                            
+      36 +        </AuthProvider>                                        
+      37 +      </UiProvider>                                            
+      38 +    </BrowserRouter>                                           
+      39 +  );                                                           
+      40 +}                                                              
+      41 
+      42 +function RequireAuth() {                                       
+      43 +  const { me } = useAuth();                                    
+      44 +  const location = useLocation();                              
+      45 +  if (me === undefined) return <Spinner label="Checking your se
+         +ssion…" />;                                                    
+      46 +  if (me === null) return <Navigate to="/login" replace state={
+         +{ from: location.pathname }} />;                               
+      47 +  return <Outlet />;                                           
+      48 +}                                                              
+      49 +                                                               
+      50 +/** UI convenience only: the server enforces admin-only access 
+         +on every admin endpoint. */                                    
+      51 +function AdminOnly({ children }: { children: ReactNode }) {    
+      52 +  const { me } = useAuth();                                    
+      53 +  if (me?.role !== 'admin') return <Navigate to="/" replace />;
+      54 +  return <>{children}</>;                                      
+      55 +}                                                              
+      56 +                                                               
+      57 +function Shell() {                                             
+      58 +  const { me, logout, refresh } = useAuth();                   
+      59 +  const location = useLocation();                              
+      60 +                                                               
+      61 +  // Re-read role on every navigation so a role change is refle
+         +cted in the UI quickly.                                        
+      62    useEffect(() => {
+      10 -    fetch('/api/me')                                           
+      11 -      .then((r) => (r.ok ? r.json() : null))                   
+      12 -      .then((body) => setMe(body?.user ?? null))               
+      13 -      .catch(() => setMe(null));                               
+      14 -  }, []);                                                      
+      63 +    void refresh();                                            
+      64 +  }, [location.pathname, refresh]);                            
+      65 
+      66 +  if (!me) return null;                                        
+      67    return (
+      17 -    <main style={{ fontFamily: 'system-ui, sans-serif', padding
+         -: 24 }}>                                                       
+      18 -      <h1>DataStride Workspace</h1>                            
+      19 -      {me === undefined && <p>Loading…</p>}                    
+      20 -      {me === null && <p>Not signed in.</p>}                   
+      21 -      {me && (                                                 
+      22 -        <p>                                                    
+      23 -          Signed in as {me.displayName} ({me.role})            
+      24 -        </p>                                                   
+      25 -      )}                                                       
+      26 -    </main>                                                    
+      68 +    <div className="app">                                      
+      69 +      <header className="topbar">                              
+      70 +        <div className="topbar-inner">                         
+      71 +          <div className="brand">                              
+      72 +            <span className="brand-mark" aria-hidden>          
+      73 +              DS                                               
+      74 +            </span>                                            
+      75 +            <span className="brand-name">DataStride Workspace</
+         +span>                                                          
+      76 +          </div>                                               
+      77 +          <nav className="nav">                                
+      78 +            <NavLink to="/" end>                               
+      79 +              Documents                                        
+      80 +            </NavLink>                                         
+      81 +            <NavLink to="/trash">Trash</NavLink>               
+      82 +            {me.role === 'admin' && <NavLink to="/admin">Admin<
+         +/NavLink>}                                                     
+      83 +          </nav>                                               
+      84 +          <div className="user">                               
+      85 +            <span className="user-name">{me.displayName}</span>
+      86 +            <span className={`role role-${me.role}`}>{me.role}<
+         +/span>                                                         
+      87 +            <button className="btn btn-sm btn-ghost" onClick={(
+         +) => void logout()}>                                           
+      88 +              Sign out                                         
+      89 +            </button>                                          
+      90 +          </div>                                               
+      91 +        </div>                                                 
+      92 +      </header>                                                
+      93 +      <main className="content">                               
+      94 +        <Outlet />                                             
+      95 +      </main>                                                  
+      96 +    </div>                                                     
+      97    );
+      98  }
+
+⏺ Write(client/src/pages/LoginPage.tsx)
+  ⎿  Wrote 97 lines to client/src/pages/LoginPage.tsx
+       1 import { useState, type FormEvent } from 'react';
+       2 import { Navigate, useLocation, useNavigate } from 'react-router
+         -dom';
+       3 import { useAuth } from '../auth';
+       4 import { errMsg } from '../api';
+       5 
+       6 const DEMO = [
+       7   { username: 'alice', role: 'Admin' },
+       8   { username: 'bob', role: 'Editor' },
+       9   { username: 'charlie', role: 'Editor' },
+     … +88 lines (ctrl+o to expand)
+
+⏺ Now the documents page, upload dialog and document drawer.
+
+⏺ Write(client/src/pages/DocumentsPage.tsx)
+  ⎿  Wrote 191 lines to client/src/pages/DocumentsPage.tsx
+       1 import { useCallback, useEffect, useRef, useState } from 'react'
+         ;
+       2 import { api, errMsg, type Doc, type DocType } from '../api';
+       3 import { useAuth } from '../auth';
+       4 import { formatDate, formatSize } from '../format';
+       5 import { Empty, ErrorState, Spinner, TypeBadge, useDebounced, us
+         eUi } from '../ui';
+       6 import { UploadDialog } from '../components/UploadDialog';
+       7 import { DocDrawer } from '../components/DocDrawer';
+       8 import { DocActions } from '../components/DocActions';
+     … +183 lines (ctrl+o to expand)
+
+⏺ Write(client/src/components/DocActions.tsx)
+  ⎿  Wrote 82 lines to client/src/components/DocActions.tsx
+      1 import { useState } from 'react';
+      2 import { api, errMsg, type Doc } from '../api';
+      3 import { useUi } from '../ui';
+      4 
+      5 /** Row actions. Every button is driven by the server's `allowedA
+        ctions`; nothing is inferred from role. */
+      6 export function DocActions({ doc, onOpen, onChanged }: { doc: Doc
+        ; onOpen: () => void; onChanged: () => void }) {
+      7   const { toast, confirm } = useUi();
+      8   const [busy, setBusy] = useState<string | null>(null);
+     … +74 lines (ctrl+o to expand)
+
+⏺ Write(client/src/components/FilePicker.tsx)
+  ⎿  Wrote 71 lines to client/src/components/FilePicker.tsx
+       1 import { useRef, useState, type DragEvent } from 'react';
+       2 import type { DocType } from '../api';
+       3 import { formatSize, precheckFile } from '../format';
+       4 
+       5 /** File input + drop zone with a friendly client-side pre-check
+         . The server re-validates by content. */
+       6 export function FilePicker({
+       7   file,
+       8   onChange,
+       9   mustBeType,
+     … +62 lines (ctrl+o to expand)
+
+⏺ Write(client/src/components/UploadDialog.tsx)
+  ⎿  Wrote 59 lines to client/src/components/UploadDialog.tsx
+      1 import { useState, type FormEvent } from 'react';
+      2 import { api, errMsg } from '../api';
+      3 import { Modal } from '../ui';
+      4 import { FilePicker } from './FilePicker';
+      5 
+      6 export function UploadDialog({ onClose, onUploaded }: { onClose: 
+        () => void; onUploaded: (filename: string) => void }) {
+      7   const [file, setFile] = useState<File | null>(null);
+      8   const [error, setError] = useState<string | null>(null);
+      9   const [busy, setBusy] = useState(false);
+     … +50 lines (ctrl+o to expand)
+
+⏺ Write(client/src/components/UploadDialog.tsx)
+  ⎿  Added 11 lines, removed 10 lines
+       5 
+       6  export function UploadDialog({ onClose, onUploaded }: { onClose
+          : () => void; onUploaded: (filename: string) => void }) {
+       7    const [file, setFile] = useState<File | null>(null);
+       8 -  const [error, setError] = useState<string | null>(null);     
+       8 +  const [checkError, setCheckError] = useState<string | null>(n
+         +ull);                                                          
+       9 +  const [serverError, setServerError] = useState<string | null>
+         +(null);                                                        
+      10    const [busy, setBusy] = useState(false);
+      11 
+      12    async function submit(e: FormEvent) {
+      13      e.preventDefault();
+      13 -    if (!file) {                                               
+      14 -      setError('Choose a file to upload.');                    
+      15 -      return;                                                  
+      16 -    }                                                          
+      17 -    if (error) return;                                         
+      14 +    if (!file || checkError) return;                           
+      15      setBusy(true);
+      16 +    setServerError(null);                                      
+      17      try {
+      18        await api.uploadDoc(file);
+      19        onUploaded(file.name);
+      20      } catch (err) {
+      23 -      // Server is the authority: show its message (e.g. conten
+         -t didn't match the file type).                                 
+      24 -      setError(errMsg(err));                                   
+      21 +      // The server is the authority (e.g. content doesn't matc
+         +h the extension): show its message.                            
+      22 +      setServerError(errMsg(err));                             
+      23      } finally {
+      24        setBusy(false);
+      25      }
+      26    }
+      27 
+      28 +  const error = checkError ?? serverError;                     
+      29 +                                                               
+      30    return (
+      31      <Modal title="Upload document" onClose={busy ? () => undefi
+          ned : onClose}>
+      32        <form onSubmit={submit}>
+     ...
+      36              disabled={busy}
+      37              onChange={(f, err) => {
+      38                setFile(f);
+      39 -              setError(err);                                   
+      39 +              setCheckError(err);                              
+      40 +              setServerError(null);                            
+      41              }}
+      42            />
+      43            {error && (
+     ...
+      50            <button type="button" className="btn" onClick={onClos
+          e} disabled={busy}>
+      51              Cancel
+      52            </button>
+      52 -          <button className="btn btn-primary" disabled={busy ||
+         - !file || error !== null}>                                     
+      53 +          <button className="btn btn-primary" disabled={busy ||
+         + !file || checkError !== null}>                                
+      54              {busy ? 'Uploading…' : 'Upload'}
+      55            </button>
+      56          </div>
+
+⏺ Write(client/src/components/DocDrawer.tsx)
+  ⎿  Wrote 545 lines to client/src/components/DocDrawer.tsx
+       1 import { useCallback, useEffect, useMemo, useState, type FormEve
+         nt } from 'react';
+       2 import { ApiError, api, errMsg, type Action, type Doc, type Gran
+         t, type Group, type Level, type ShareLink, type Ttl, type User,
+         type Version } from '../api';
+       3 import { useAuth } from '../auth';
+       4 import { formatDate, formatSize, precheckFile } from '../format'
+         ;
+       5 import { Drawer, Empty, ErrorState, Spinner, TypeBadge, useUi }
+         from '../ui';
+     … +540 lines (ctrl+o to expand)
+
+⏺ Update(client/src/components/DocDrawer.tsx)
+  ⎿  Added 1 line, removed 1 line
+      152              </div>
+      153            )}
+      154            <div className="card-actions">
+      155 -            <button className="btn btn-primary btn-sm" disable
+          -d={!file || uploading || (fileError !== null && precheckFile(f
+          -ile, doc.type) !== null)}>                                    
+      155 +            <button className="btn btn-primary btn-sm" disable
+          +d={!file || uploading || precheckFile(file, doc.type) !== null
+          +}>                                                            
+      156                {uploading ? 'Uploading…' : 'Upload version'}
+      157              </button>
+      158            </div>
+
+⏺ Write(client/src/pages/TrashPage.tsx)
+  ⎿  Wrote 157 lines to client/src/pages/TrashPage.tsx
+       1 import { useCallback, useEffect, useState } from 'react';
+       2 import { api, errMsg, type Doc } from '../api';
+       3 import { formatDate, formatSize } from '../format';
+       4 import { Empty, ErrorState, Spinner, TypeBadge, useUi } from '..
+         /ui';
+       5 import { DocDrawer } from '../components/DocDrawer';
+       6 
+       7 export function TrashPage() {
+       8   const { toast, confirm } = useUi();
+       9   const [docs, setDocs] = useState<Doc[] | null>(null);
+     … +148 lines (ctrl+o to expand)
+⏺ Write(client/src/pages/AdminPage.tsx)
+  ⎿  Wrote 232 lines to client/src/pages/AdminPage.tsx
+       1 import { useCallback, useEffect, useState, type FormEvent } from
+          'react';
+       2 import { api, errMsg, type Group, type Role, type User } from '.
+         ./api';
+       3 import { useAuth } from '../auth';
+       4 import { Empty, ErrorState, Spinner, useUi } from '../ui';
+       5 
+       6 const ROLES: Role[] = ['admin', 'editor', 'viewer'];
+       7 
+       8 export function AdminPage() {
+     … +224 lines (ctrl+o to expand)
+
+⏺ Now the public link viewer.
+
+⏺ Write(client/src/pages/PublicViewer.tsx)
+  ⎿  Wrote 205 lines to client/src/pages/PublicViewer.tsx
+      1 import { useCallback, useEffect, useRef, useState } from 'react';
+      2 import { useParams } from 'react-router-dom';
+      3 import { ApiError, api, errMsg, type PublicLinkMeta } from '../ap
+        i';
+      4 import { formatCountdown, formatSize, parseCsv } from '../format'
+        ;
+      5 
+      6 const POLL_MS = 15_000;
+      7 const MAX_CSV_ROWS = 2000;
+      8 
+     … +197 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Now the stylesheet and entry point.
+
+⏺ Write(client/src/styles.css)
+  ⎿  Wrote 361 lines to client/src/styles.css
+       1 :root {
+       2   --bg: #f6f7f9;
+       3   --surface: #ffffff;
+       4   --surface-2: #f1f3f6;
+       5   --border: #e2e5ea;
+       6   --border-strong: #cfd4dc;
+       7   --text: #1b2230;
+       8   --text-2: #5b6577;
+       9   --text-3: #8a93a3;
+      10   --accent: #2f5bd3;
+     … +351 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Typecheck passes. I'll also run a production build to make sure it bundles.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I've built the whole client in /client. npm run typecheck -w client passes
+  with no errors on the first run, and a production vite build also succeeds. I
+  haven't run it against the real server yet: the document routes don't exist on
+  the server side so far, so none of the screens have been tried end to end.
+
+  What's in it
+  - src/api.ts: a typed wrapper for every endpoint in your contract. It sends
+    credentials: 'include', throws ApiError(status, message) using the server's
+    {error} text, and redirects to /login on any 401 (except the login call, /me
+    and the public link calls). Downloads go through a fetch, so a 404 shows as
+    a toast instead of a raw JSON page.
+  - Routes: /login, / (documents), /trash, /admin (hidden unless you're an
+    admin, but the server still decides), and /s/:token, which has no app shell.
+    The app re-reads /api/me on every page change, so a role change shows up in
+    the header straight away.
+  - Login: has the demo-users hint. Clicking alice, bob, charlie or david fills
+    in the form with Password123!.
+  - Documents page:
+    - Search waits 300 ms after you stop typing, and older responses can't
+      overwrite newer ones.
+    - Filter by all, PDF, CSV or TXT; the table shows name, owner, type, size
+      and updated date.
+    - Every action button comes only from allowedActions.
+    - Trashed stubs are greyed out with "Deleted by X on date".
+    - It has loading, empty, "no matches" and error-with-retry states.
+  - Upload dialog: drag-and-drop or file picker. It checks the extension, the 5
+    MB limit and empty files before uploading, and shows the server's message if
+    the server rejects the file.
+  - Document drawer, with tabs shown according to allowedActions:
+    - Versions: history (who, when, size), download any version, and upload a
+      new version (must be the same type).
+    - Sharing: pick a person or group, view or edit, see who has access, remove
+      access. "Can edit" is disabled for editors and for Viewer targets, but
+      that's only a hint; the server enforces it.
+    - Links: create with 15m / 1h / 24h, the URL is shown once with a copy
+      button, active links are listed with time left, and you can revoke.
+    - If any call returns 404 there, the drawer closes and the list refreshes.
+  - Trash page: restore and delete forever (with a confirm), download, and the
+    auto-delete date.
+  - Admin page: a role dropdown per user (with an extra confirm when you change
+    your own role), and groups: create, delete, add and remove members.
+  - Public viewer:
+    - A countdown based on the server's expiresInSeconds, so the viewer's clock
+      doesn't matter.
+    - Checks the link every 15 s.
+    - TXT shows as text, CSV as a table, PDF in an iframe.
+    - When the time runs out or the server returns 410, the content is removed
+      from the page and the blob URL released. It then shows "This link has
+      expired".
+  - Styling: plain CSS in src/styles.css, neutral look, with tables turning into
+    stacked cards on phones. Toasts and confirm dialogs are built in, with no
+    UI library.
+
+  Files changed: client/package.json now has react-router-dom. Installing it
+  also updated the root package-lock.json, which can't be avoided with npm
+  workspaces. I didn't touch /server, the root package.json or CLAUDE.md. I also
+  built this without showing you a plan first, as CLAUDE.md asks, because your
+  message already gave the full spec.
+
+  Things the server session should know
+  1. Shape mismatch: the real /api/me and /api/login return {user: {id, …}}, not
+     {_id, …} as in your contract. The client accepts both, and also accepts
+     lists wrapped like {docs: [...]}. It's still worth deciding which shape is
+     correct.
+  2. Sharing depends on two reads: editors must be allowed to call GET 
+     /api/users and GET /api/groups, or the share picker will be empty. "Who has
+     access" also needs GET /api/docs/:id to include grants[].
+  3. Optional name fields: the client shows deletedByName, uploadedByName,
+     createdByName, principalName and purgeAt if they're present. Without them
+     it shows the raw id or "—".
+  4. Link ids: each item from GET /api/docs/:id/links needs an _id (or id), or
+     revoking can't work.
+
+  Once the server's document routes are in, the next step is to click through
+  each role with the four demo accounts.
+
+✻ Brewed for 6m 29s · done 10:13 AM

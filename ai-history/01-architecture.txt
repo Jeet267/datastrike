@@ -1,0 +1,407 @@
+ ▐▛███▛█   Claude Code v2.1.326
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/Desktop/datastrike
+
+
+❯ Read CLAUDE.md first. Below is my assessment brief.                           
+  Before writing ANY code:                                                      
+  1. Create ARCHITECTURE.md answering all 10 questions from section 6, with a   
+  Mermaid diagram of request flow (browser -> Express -> authz -> Mongo/disk -> 
+  back).                                                                        
+  2. Propose the MongoDB data model (collections, fields, indexes) and explain  
+  how "documents a user can see" is queried fast.                               
+  3. List assumptions where the brief is silent.                                
+     Do not create any code files yet. I will review and correct the plan       
+  first.                                                                        
+                                                                                
+  <BRIEF START>                                                                 
+  (yahan pura assessment text paste karo)                                       
+  <BRIEF END>                                                                   
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ I read CLAUDE.md, but I can't write ARCHITECTURE.md yet because the brief
+  didn't come through. Between <BRIEF START> and <BRIEF END> there's only the
+  placeholder (yahan pura assessment text paste karo). Without it I don't know
+  what section 6's 10 questions are, and any assumptions I listed would be
+  guesses about a document I haven't seen.
+
+  Please paste the full assessment text, or save it as a file in the project
+  folder (for example BRIEF.md) and tell me.
+
+  CLAUDE.md already fixes a lot of the design, so once I have the brief I'll
+  build on it:
+
+  - Request flow: browser → Express → session (holds only the userId) → reload
+    the user's role and groups from the DB → loadDocOr404(action) → can(user, 
+    action, doc) in server/src/authz/policy.ts → Mongo and/or disk → response.
+    If the user isn't allowed, the answer is always 404, never 403.
+  - Permission rule: the effective level is the higher of the user's direct
+    grant and their group grants, then capped by role (Viewer can at most view,
+    Editor can share only at view level, Admin can do everything).
+  - Uploads: PDF, CSV or TXT only, up to 5MB, checked by magic bytes. The file
+    is written to a temp path, then the DB is updated, then the file is renamed
+    into place. Version numbers come from an atomic $inc counter.
+  - The data-model question you asked about: I'll most likely propose storing
+    each document's grants on the document itself (grants: [{ principalType, 
+    principalId, level }]) with a multikey index on grants.principalId.
+    "Documents a user can see" then becomes one indexed query using $or over the
+    user's own id, their group ids, and owner/admin. Lists, search and counts
+    would all reuse that same filter function, so they can't drift apart from
+    can(). I'll weigh this against a separate grants collection in the doc.
+
+  Once you paste the brief, I'll write only ARCHITECTURE.md (the 10 answers, the
+  Mermaid diagram, the data model with indexes, and the assumptions) and no
+  code files.
+
+✻ Baked for 13s · done 9:28 AM
+
+❯ I have now pasted the full assessment brief into @BRIEF.md (earlier it had    
+  the wrong content). Read @CLAUDE.md and @BRIEF.md, then do exactly the design 
+  task from my previous message: ARCHITECTURE.md only, no code files.           
+                                                                                
+  On the data model: embedding grants inside the document with a multikey index 
+  on grants.principalId is fine with me. In the doc, compare it with a          
+  separate grants collection and justify the choice. Also cover:                
+  - Restore must bring sharing back exactly, so grants must not be deleted on   
+  soft delete.                                                                  
+  - Removing a user from a group must cut access immediately, so group          
+  membership is resolved at request time and never copied into grants.          
+  ⎿  Read BRIEF.md (1 lines)
+  ⎿  Read CLAUDE.md (28 lines)
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ BRIEF.md is still empty, so I haven't written ARCHITECTURE.md. The file is 0
+  bytes on disk and was last modified at 09:33. The paste probably didn't save,
+  or it went into an unsaved editor tab or a different BRIEF.md.
+
+  Can you save the file (Cmd+S) and check it shows content? To confirm, type ! 
+  wc -c BRIEF.md and it should print more than 0. You can also paste the brief
+  straight into the chat.
+
+  I'm holding off on writing a partial ARCHITECTURE.md because two of the three
+  parts depend on the brief: the 10 answers come from section 6, and the
+  assumptions are about where the brief is silent. Anything I wrote now would be
+  guesswork you'd have to undo.
+
+  I've noted your data-model decisions for when I write it:
+
+  - Grants embedded in the document, with a multikey index on
+    grants.principalId. I'll compare this with a separate grants collection and
+    explain why embedding wins.
+  - Soft delete keeps grants untouched. It only sets deletedAt, so a restore
+    brings sharing back exactly as it was.
+  - Group membership is checked at request time. It's never copied into grants:
+    a group grant stores only the group's id, and the user's current groups are
+    reloaded on every request. Removing someone from a group therefore cuts
+    their access on their very next request.
+
+✻ Worked for 11s · done 9:34 AM
+
+❯ I replaced @BRIEF.md with the full assessment brief. First confirm you can    
+  see section 6 (10 architecture questions). Then write ARCHITECTURE.md as      
+  planned: all 10 questions, both Mermaid diagrams, data model table with       
+  indexes, the hard cases, Assumptions, and Threat model. Use the data-model    
+  decisions you already noted (embedded grants, soft delete keeps grants, group 
+  membership resolved per request). No code files.                              
+  ⎿  Read BRIEF.md (263 lines)
+
+⏺ I can see section 6 in BRIEF.md: all 10 questions, from the request flow
+  diagram (Q1) through what was left out (Q10). Sections 7 (threat model) and
+  5.1–5.6 (the challenge features) also feed into the design. Writing
+  ARCHITECTURE.md now.
+
+⏺ Write(ARCHITECTURE.md)
+  ⎿  Wrote 380 lines to ARCHITECTURE.md
+      1 # ARCHITECTURE — DataStride Secure Document Workspace
+      2 
+      3 > Status: **design draft, written before implementation.** Sectio
+        ns marked *Decision* are choices where the brief leaves room; the
+        y will be mirrored into `DECISIONS.md` once approved.
+      4 
+      5 Stack (fixed by CLAUDE.md): TypeScript strict, React + Vite clien
+        t, Express + Mongoose server, MongoDB, files on local disk under
+        `server/storage/`, tests with Vitest + Supertest + mongodb-memory
+        -server (`npm test`).
+     … +375 lines (ctrl+o to expand)
+
+⏺ Update(ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      194      active --> active: new version / share / unshare / links
+      195      active --> trashed: DELETE (owner or admin)<br/>set delete
+           dAt, deletedBy, purgeAt = now + 7d
+      196      trashed --> active: restore (owner or admin)<br/>unset del
+           etedAt, deletedBy, purgeAt
+      197 -    trashed --> purging: purge now OR janitor when purgeAt <= 
+          -now                                                           
+      197 +    trashed --> purging: purge now OR janitor once purgeAt has
+          + passed                                                       
+      198      purging --> [*]: files unlinked, then versions, links, doc
+            rows removed
+      199  ```
+      200 
+
+⏺ I've written ARCHITECTURE.md and created no code files. It covers all 10
+  questions from section 6, two Mermaid diagrams (the request flow and the
+  document lifecycle), the data model table with indexes, the hard cases,
+  assumptions, and the threat model. I haven't rendered the diagrams, so check
+  they display correctly in your Markdown viewer.
+
+  It's about twice the brief's "two to three pages". Tell me if you want it
+  trimmed.
+
+  Your three data-model decisions are in, as agreed:
+  - Grants are stored inside the document, with a comparison against a separate
+    collection and why embedding wins (§2.2).
+  - Soft delete only changes the document's state. Grants, versions and files
+    stay untouched, so a restore brings everything back exactly.
+  - Group membership is checked on every request from the user's current groups.
+    Group grants hold only the group's id, so removing someone cuts their
+    access on their next request.
+
+  Where I went beyond or bent CLAUDE.md — please check these:
+  1. Upload order. CLAUDE.md says temp file → commit DB → rename. I kept that
+     order by first writing the version record as pending, then renaming the
+     file, then marking it committed. A cleanup job sorts out pending records
+     left by a crash.
+  2. Version numbers can have gaps. A failed upload uses up its number. Numbers
+     stay unique and increasing.
+  3. Trashed documents and non-owners. People who had access see the document's
+     name, who deleted it and when in their list. Every other request from them
+     returns 404, to stay with the "deny = 404" rule.
+  4. Share links during trash and restore. Links are not revoked when a document
+     is trashed, only blocked. After a restore, links that haven't expired work
+     again, to match "sharing exactly as it was". Their timers keep running
+     while the document is in the trash.
+  5. Links depend on their creator. Each time a link is used, the server
+     re-checks that its creator could still create it. A creator who is demoted
+     or loses access takes their links down with them.
+  6. Who can share. Only owners and admins can share, delete or create links. An
+     edit grant means "can upload new versions" only. The brief says "owners
+     and admins" for sharing, but a different reading is possible.
+  7. How strict "view only" is. Link viewers can't edit, share or browse, and
+     lose access the moment the link expires. I'm not trying to stop them saving
+     a copy, because a browser can't really prevent that, and I say so in the
+     doc.
+  8. Seven-day purge. A cleanup job inside the app removes old trash, not a
+     MongoDB TTL index. A TTL index would delete the record but leave the files
+     on disk.
+
+  Once you've corrected the plan, I'll copy the key decisions into DECISIONS.md
+  and the assumptions into the README, then wait for your go-ahead before
+  writing code.
+
+✻ Cooked for 3m 40s · done 9:44 AM
+
+❯ Review of ARCHITECTURE.md. Overall I approve the design. Three corrections:   
+                                                                                
+  1. SCOPE. We have ~2 hours left. Keep the full design in the doc, but add a   
+  section "Implementation scope" with two lists:                                
+     - MVP (build now): users/groups/documents/versions/sharelinks models,      
+  session with userId only + loadUser per request, policy.ts + docRoute helper  
+  + loadDocOr404, upload with temp->$inc->rename, versions, sharing with role   
+  caps, trash/restore/purge + janitor that purges after 7 days (files first,    
+  then rows), share links with hash + 410 + polling viewer, role change + group 
+  admin APIs, the full test matrix.                                             
+     - Designed only (not built unless time remains): 'uploading'/'purging'     
+  recovery states, pending-version recovery and orphan sweep, connect-mongo     
+  (use memory store, note it in Q9), rate limiting, CSP sandbox, last-admin     
+  guard, RFC 5987 filenames.                                                    
+       Keep the MVP simple: a version row is inserted only AFTER the file       
+  rename succeeds; on failure delete the temp file.                             
+  2. Line 174 (CSP sandbox for PDF): Chrome's built-in PDF viewer often refuses 
+  to render in a sandboxed response/iframe. Remove sandbox from the PDF path;   
+  keep nosniff, inline, no-store. Mark it "to verify".                          
+  3. Line 3: remove the DECISIONS.md mention. I will write DECISIONS.md myself. 
+                                                                                
+  Update ARCHITECTURE.md with these changes only, then stop.                    
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+⏺ Update(ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      1  # ARCHITECTURE — DataStride Secure Document Workspace
+      2 
+      3 -> Status: **design draft, written before implementation.** Secti
+        -ons marked *Decision* are choices where the brief leaves room; t
+        -hey will be mirrored into `DECISIONS.md` once approved.         
+      3 +> Status: **design draft, written before implementation.** Secti
+        +ons marked *Decision* are choices where the brief leaves room.  
+      4 
+      5  Stack (fixed by CLAUDE.md): TypeScript strict, React + Vite clie
+         nt, Express + Mongoose server, MongoDB, files on local disk unde
+         r `server/storage/`, tests with Vitest + Supertest + mongodb-mem
+         ory-server (`npm test`).
+      6 
+
+⏺ Update(ARCHITECTURE.md)
+  ⎿  Added 34 lines
+       6 
+       7  ---
+       8 
+       9 +## Implementation scope                                        
+      10 +                                                               
+      11 +This document describes the full design. With about 2 hours lef
+         +t, only the MVP below gets built. Everything under "Designed on
+         +ly" stays documented but is built only if time remains.        
+      12 +                                                               
+      13 +**MVP (build now)**                                            
+      14 +                                                               
+      15 +- Models: `users`, `groups`, `documents` (with embedded grants)
+         +, `versions`, `sharelinks`.                                    
+      16 +- Session holding only `userId`, plus `loadUser` on every reque
+         +st.                                                            
+      17 +- `authz/policy.ts`, the `docRoute` helper and `loadDocOr404`. 
+      18 +- Upload: temp file → `$inc` version number → rename into `obje
+         +cts/`.                                                         
+      19 +  - A version row is inserted **only after the rename succeeds*
+         +*.                                                             
+      20 +  - On any failure the temp file is deleted.                   
+      21 +  - A brand-new document's row is likewise inserted only after 
+         +its first file is in place.                                    
+      22 +- Version history and downloads of earlier versions.           
+      23 +- Sharing with role caps, enforced both when a grant is made an
+         +d when access is checked.                                      
+      24 +- Trash, restore and permanent delete (purge).                 
+      25 +  - A janitor purges documents 7 days after deletion.          
+      26 +  - Purge order: files first, then the version, link and docume
+         +nt rows.                                                       
+      27 +- Share links: the token is stored as a hash, invalid links ret
+         +urn 410, and the viewer polls for expiry.                      
+      28 +- Role-change API and group admin APIs.                        
+      29 +- The full test matrix (§3), plus tests for trash, links, group
+         + removal and role changes.                                     
+      30 +                                                               
+      31 +**Designed only (not built unless time remains)**              
+      32 +                                                               
+      33 +- The `uploading` and `purging` recovery states. MVP consequenc
+         +e: a restore that races a purge is not guarded; accepted for th
+         +e MVP.                                                         
+      34 +- Pending-version recovery and the orphan-file sweep (§7). In t
+         +he MVP only the "delete temp file on failure" path exists. A cr
+         +ash between the rename and the row insert can leave an unrefere
+         +nced file; this is a known limitation.                         
+      35 +- `connect-mongo`. The MVP uses the default in-memory session s
+         +tore (see §9).                                                 
+      36 +- Rate limiting.                                               
+      37 +- CSP `sandbox` on content responses.                          
+      38 +- Last-admin guard.                                            
+      39 +- RFC 5987 `filename*` encoding in download headers.           
+      40 +                                                               
+      41 +---                                                            
+      42 +                                                               
+      43  ## 1. Main parts and request flow
+      44 
+      45  **Parts**
+
+⏺ Update(ARCHITECTURE.md)
+  ⎿  Added 2 lines, removed 2 lines
+      205    - read-only, single-document scope;
+      206    - no download button in our UI;
+      207    - `Content-Disposition: inline`, `Cache-Control: no-store`,
+           `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referr
+           er`;
+      208 -  - CSP `sandbox` on the content response.                    
+      209 -- TXT/CSV render as text or a table from fetched data. PDF ren
+          -ders in the browser's built-in viewer inside a sandboxed ifram
+          -e.                                                            
+      208 +  - CSP `sandbox` on TXT/CSV content responses only.          
+      209 +- TXT/CSV render as text or a table from fetched data. PDF ren
+          +ders in the browser's built-in viewer inside an iframe, with *
+          +*no sandbox** on either the response or the iframe. Chrome's b
+          +uilt-in PDF viewer often refuses to render inside a sandbox. T
+          +he PDF path keeps `nosniff`, `inline` and `no-store`. **To ver
+          +ify** in Chrome, Firefox and Safari during implementation.    
+      210  - **Accepted:** the person viewing already has the bytes. They
+            can screenshot, print, use the PDF viewer's save button, or u
+           se devtools. Preventing copies is DRM, and that is not achieva
+           ble in a browser. "View only" here means *no edit, no share, n
+           o browsing, and no access after expiry*, not "no copy". Next s
+           tep: pdf.js canvas rendering with a watermark (§10).
+      211 
+      212  **What could go wrong, and what is accepted:**
+
+⏺ Update(ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      330 
+      331  | What breaks | Why | Fix |
+      332  |---|---|---|
+      333 -| Sessions | In-memory session store is per process | Already 
+          -`connect-mongo` (or Redis). Any instance can serve any request
+          -. |                                                           
+      333 +| Sessions | The MVP uses the default in-memory session store,
+          + which is per process: a user logged in on A is logged out on 
+          +B, and every restart logs everyone out | Switch to `connect-mo
+          +ngo` (or Redis), already in the full design. Any instance can 
+          +then serve any request. Sticky sessions are only a stopgap. | 
+      334  | Files | Each instance has its own local disk; a version uplo
+           aded to A is missing on B | S3 (or shared EFS). Temp files sta
+           y instance-local, which is fine because one request runs on on
+           e instance. |
+      335  | Janitor runs N times | Each instance runs its own interval |
+            Transitions are already atomic and idempotent, so duplicates
+           are harmless but wasteful. Run it as a single scheduled task,
+           or take a Mongo lease lock (`locks` doc with `expiresAt`). |
+      336  | Rate limiting | Per-process counters are multiplied by N | R
+           edis-backed limiter or WAF |
+
+⏺ Update(ARCHITECTURE.md)
+  ⎿  Added 1 line, removed 1 line
+      406  1. **ID guessing / IDOR** on documents, versions or links. *De
+           fended:* every doc route goes through `loadDocOr404`; versions
+            are looked up by `{docId, number}` under an already-authorize
+           d doc; the 404 is uniform.
+      407  2. **Privilege escalation through sharing** (Editor grants `ed
+           it`, Viewer gets `edit`, tampered `level`). *Defended:* the ro
+           le cap is applied at grant time **and** at evaluation time.
+      408  3. **Stale privileges after a role or group change.** *Defende
+           d:* the user is reloaded on every request and nothing is cache
+           d in the session.
+      409 -4. **Malicious uploads** (renamed executable, HTML or SVG for 
+          -XSS, zip bombs, oversized files). *Defended:* magic-byte and U
+          -TF-8 validation, a 5 MB streaming limit, the server sets its o
+          -wn Content-Type, `nosniff`, downloads use `attachment`, and th
+          -e CSP sandbox applies.                                        
+      409 +4. **Malicious uploads** (renamed executable, HTML or SVG for 
+          +XSS, zip bombs, oversized files). *Defended:* magic-byte and U
+          +TF-8 validation, a 5 MB streaming limit, the server sets its o
+          +wn Content-Type, `nosniff`, downloads use `attachment`, and th
+          +e CSP sandbox applies to TXT/CSV link content (not PDF; see §4
+          +).                                                            
+      410  5. **Path traversal through the filename.** *Defended:* storag
+           e keys are generated server-side.
+      411  6. **Share-link abuse** (brute force, leakage, reuse after exp
+           iry). *Defended:* 256-bit token stored as a hash, server-side
+           expiry and revocation on every request, rate limiting, no-refe
+           rrer, no logging of tokens. *Accepted:* forwarding a valid lin
+           k, and copies made by the recipient while it is valid.
+      412  7. **CSRF and session theft.** *Defended:* httpOnly + SameSite
+           =Lax cookie (Secure in production), session regenerated on log
+           in, state-changing routes accept only JSON or multipart from s
+           ame-site requests.
+
+⏺ I've made all three corrections in ARCHITECTURE.md, and nothing else in the
+  design changed.
+
+  1. Implementation scope: a new section right after the stack line, with your
+     MVP list and your "Designed only" list.
+     - It states your simplified upload: the version row is inserted only after
+       the rename succeeds, and the temp file is deleted on any failure.
+     - It notes two consequences of leaving the recovery states out of the MVP.
+       A restore that races a purge isn't guarded, and a crash between the
+       rename and the row insert can leave an unreferenced file. Both are listed
+       as known limitations.
+     - Q9's sessions row now says the MVP uses the in-memory store and that
+       connect-mongo is the fix.
+  2. PDF sandbox: removed from the PDF path in §4, which keeps nosniff, inline
+     and no-store and is marked to verify. The sandbox stays on TXT/CSV only. I
+     also corrected threat-model line 4, which still said the sandbox applies
+     everywhere.
+  3. Line 3: the DECISIONS.md mention is gone.
+
+  The new MVP upload order differs from CLAUDE.md's "temp file first, then
+  commit DB, then rename". The MVP now renames the file before writing the
+  database row. CLAUDE.md still states the old order, so you may want to update
+  it to match.
+
